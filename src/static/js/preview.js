@@ -27,6 +27,9 @@ const _PV_TEXT_EXTS = new Set((
 
 const _PV_MD_EXTS = new Set(['md', 'markdown', 'mdown', 'mkd', 'mdx']);
 const _PV_SHEET_EXTS = new Set(['xlsx', 'xls', 'xlsb', 'xlsm', 'ods', 'csv', 'tsv']);
+// containers browsers play natively; anything else is piped through ffmpeg on
+// the server and can't range-seek — we reload with ?start=<sec> instead
+const _PV_NATIVE_VID = new Set(['mp4', 'm4v', 'mov', 'webm', 'ogv', 'ogg']);
 
 function _pvExt(f) {
   return ((f.name || '').split('.').pop() || '').toLowerCase();
@@ -65,18 +68,36 @@ function _pvPurifyHooks() {
   }
 }
 
+// pseudo-seek for piped ffmpeg streams: an unbuffered seek reloads the
+// stream with ?start=<sec> (server does an input seek)
+function _pvPipedSeek(video, base) {
+  video.addEventListener('seeking', () => {
+    const t = video.currentTime, b = video.buffered;
+    for (let i = 0; i < b.length; i++) {
+      if (t >= b.start(i) - 0.5 && t <= b.end(i)) return;
+    }
+    const sep = base.includes('?') ? '&' : '?';
+    video.src = `${base}${sep}start=${t.toFixed(2)}`;
+    video.play().catch(() => {});
+  });
+}
+
 // Renders a preview of file `f` into `el`. `src` must serve the file bytes
-// (inline); `dl` is the download URL for the fallback. Returns the kind used.
-async function cdPreviewInto(el, f, src, dl) {
+// (inline); `dl` is the download URL for the fallback; `stream` is an optional
+// playback URL for video (transcoding endpoint). Returns the kind used.
+async function cdPreviewInto(el, f, src, dl, stream) {
   const kind = cdFileKind(f);
   el.className = 'pv-root';
   switch (kind) {
     case 'image':
       el.innerHTML = `<img class="pv-media" src="${src}" alt="${_pvEsc(f.name)}">`;
       break;
-    case 'video':
-      el.innerHTML = `<video class="pv-media" src="${src}" controls autoplay></video>`;
+    case 'video': {
+      const vsrc = stream || src;
+      el.innerHTML = `<video class="pv-media" src="${vsrc}" controls autoplay playsinline></video>`;
+      if (stream && !_PV_NATIVE_VID.has(_pvExt(f))) _pvPipedSeek(el.firstChild, vsrc);
       break;
+    }
     case 'audio':
       el.innerHTML = `<div class="pv-doc pv-audio"><div class="pv-audio-name">${_pvEsc(f.name)}</div>
         <audio src="${src}" controls autoplay></audio></div>`;

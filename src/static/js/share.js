@@ -28,6 +28,7 @@ const X_SVG = `<svg viewBox="0 0 24 24"><path fill="currentColor" d="M19 6.41L17
 const EYE_SVG = `<svg viewBox="0 0 24 24" width="18" height="18"><path fill="currentColor" d="M12 4.5C7 4.5 2.7 7.6 1 12c1.7 4.4 6 7.5 11 7.5s9.3-3.1 11-7.5c-1.7-4.4-6-7.5-11-7.5zm0 12.5a5 5 0 1 1 0-10 5 5 0 0 1 0 10zm0-8a3 3 0 1 0 0 6 3 3 0 0 0 0-6z"/></svg>`;
 
 function dlBase() { return `/api/public/${token}/download`; }
+function streamBase() { return `/api/public/${token}/stream`; }
 
 // lightbox preview for a file reachable through this public link
 function openPublicPreview(f) {
@@ -46,7 +47,7 @@ function openPublicPreview(f) {
   document.addEventListener('keydown', function h(e) {
     if (e.key === 'Escape') { lb.remove(); document.removeEventListener('keydown', h); }
   });
-  cdPreviewInto(media, f, f.srcUrl, f.dlUrl).catch(() => {
+  cdPreviewInto(media, f, f.srcUrl, f.dlUrl, f.streamUrl).catch(() => {
     media.innerHTML = `<div class="pv-doc pv-none"><p>Preview failed</p></div>`;
   });
 }
@@ -88,8 +89,9 @@ async function boot() {
       const f = files.find(x => x.id === +row.dataset.id);
       const srcUrl = `${dlBase()}?file=${f.id}&inline=1`;
       const dlUrl = `${dlBase()}?file=${f.id}`;
+      const streamUrl = `${streamBase()}?file=${f.id}`;
       $$('.pv-open', row).forEach(b => b.onclick = () =>
-        openPublicPreview({ name: f.name, mime_type: f.mime_type, srcUrl, dlUrl }));
+        openPublicPreview({ name: f.name, mime_type: f.mime_type, srcUrl, dlUrl, streamUrl }));
     });
     const up = $('#pub-upload');
     if (up) {
@@ -116,7 +118,7 @@ async function boot() {
     <a class="btn btn-primary" href="${dlBase()}" download>${DL_SVG} Download</a>
   </div></div>`;
   const pane = $('#pv-pane');
-  cdPreviewInto(pane, file, src, dlBase()).then(kind => {
+  cdPreviewInto(pane, file, src, dlBase(), streamBase()).then(kind => {
     if (!kind || kind === 'office-unsupported') pane.style.display = 'none';
   }).catch(() => { pane.style.display = 'none'; });
 }

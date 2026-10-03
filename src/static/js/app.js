@@ -456,6 +456,7 @@ async function renderLb() {
   lb.className = 'lightbox';
   const src = f.publicSrc || `/api/files/${f.id}/download?inline=1`;
   const dl = f.publicDl || `/api/files/${f.id}/download`;
+  const stream = f.publicStream || `/api/files/${f.id}/stream`;
   const media = document.createElement('div');
   media.className = 'lb-media';
   lb.appendChild(media);
@@ -471,7 +472,7 @@ async function renderLb() {
   if (next) next.onclick = e => { e.stopPropagation(); lbIndex = (lbIndex + 1) % lbItems.length; renderLb(); };
   lb.onclick = e => { if (e.target === lb) closeLb(); };
   try {
-    await cdPreviewInto(media, f, src, dl);
+    await cdPreviewInto(media, f, src, dl, stream);
   } catch (err) {
     media.innerHTML = `<div class="pv-doc pv-none"><p>Preview failed: ${esc(err.message)}</p></div>`;
   }

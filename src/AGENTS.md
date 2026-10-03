@@ -59,6 +59,7 @@ DATABASE_URL="postgres://user:pass@127.0.0.1:5432/clouddrive?sslmode=disable" ./
 - Permission model: `owner` > `editor` > `viewer`; shares propagate to folder descendants via ancestor walk (`AccessFor`)
 - Admin user-content management: Admin → Users → click a username or `⋯` → "Browse files" opens that user's drive (`GET /api/admin/users/{id}/files`, `state.browseUser` in app.js routes listing/search via `filesBase()`). Mutations go through the normal file APIs — admins get `owner` access via `AccessFor`. Root uploads/folder-creates attribute ownership via `owner` form field / `owner_id` JSON field (admin-only).
 - Shared spaces: a space = a root folder + a `shares` row with `grantee_id NULL` (wildcard = everyone, incl. future users). `AccessFor` matches wildcard grants. Space roots can only be renamed/moved/deleted by owner/admin (`IsSpaceRoot` guard in update/delete handlers). Endpoints: `GET/POST /api/spaces`. Files uploaded into a space are owned by the space owner.
+- Video streaming (`stream.go`): `GET /api/files/{id}/stream` (auth) and `GET /api/public/{token}/stream` (link). Native containers (mp4/mov/webm/ogg) serve direct with HTTP ranges; other formats pipe through ffmpeg → fragmented MP4 — remux when codecs are web-compatible, H.264/AAC transcode otherwise. `?start=<sec>` = input seek for piped streams (remux seeks only to keyframes). Max 4 concurrent ffmpeg processes; ffmpeg is installed in the runtime image.
 
 ## Testing
 

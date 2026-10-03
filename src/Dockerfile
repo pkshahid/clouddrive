@@ -9,6 +9,9 @@ RUN CGO_ENABLED=0 go build -ldflags="-s -w" -o /bin/clouddrive .
 # ---------- runtime stage ----------
 FROM postgres:18-alpine
 
+# ffmpeg powers video streaming (remux/transcode to fragmented MP4)
+RUN apk add --no-cache ffmpeg
+
 COPY --from=build /bin/clouddrive /usr/local/bin/clouddrive
 COPY docker-entrypoint.sh /usr/local/bin/clouddrive-entrypoint
 RUN chmod +x /usr/local/bin/clouddrive-entrypoint

@@ -277,6 +277,46 @@ func (s *Server) handlePublicDownload(w http.ResponseWriter, r *http.Request) {
 	s.serveFileContent(w, r, target, inline)
 }
 
+// GET /api/public/{token}/stream?file=<child_id>&start=<sec> — video playback
+// through a public link (same access rules as handlePublicDownload)
+func (s *Server) handlePublicStream(w http.ResponseWriter, r *http.Request) {
+	l, err := s.store.GetLinkByToken(r.PathValue("token"))
+	if err != nil {
+		writeErr(w, 404, "link invalid or expired")
+		return
+	}
+	f, err := s.store.GetFile(l.FileID)
+	if err != nil {
+		writeErr(w, 404, "file not found")
+		return
+	}
+	target := f
+	if f.IsFolder {
+		childStr := r.URL.Query().Get("file")
+		if childStr == "" {
+			writeErr(w, 400, "specify ?file=<id>")
+			return
+		}
+		cid, err := strconv.ParseInt(childStr, 10, 64)
+		if err != nil {
+			writeErr(w, 400, "bad file id")
+			return
+		}
+		child, err := s.store.GetFile(cid)
+		if err != nil || child.IsFolder {
+			writeErr(w, 404, "file not found")
+			return
+		}
+		desc, _ := s.store.isDescendant(f.ID, cid)
+		if !desc {
+			writeErr(w, 403, "file not inside shared folder")
+			return
+		}
+		target = child
+	}
+	s.serveStream(w, r, target)
+}
+
 // POST /api/public/{token}/upload — editor links on folders accept uploads
 func (s *Server) handlePublicUpload(w http.ResponseWriter, r *http.Request) {
 	l, err := s.store.GetLinkByToken(r.PathValue("token"))

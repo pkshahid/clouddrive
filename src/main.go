@@ -51,6 +51,7 @@ func main() {
 	mux.HandleFunc("POST /api/upload", s.requireAuth(s.handleUpload))
 	mux.HandleFunc("GET /api/files/{id}", s.requireAuth(s.handleGetFile))
 	mux.HandleFunc("GET /api/files/{id}/download", s.requireAuth(s.handleDownload))
+	mux.HandleFunc("GET /api/files/{id}/stream", s.requireAuth(s.handleStream))
 	mux.HandleFunc("PATCH /api/files/{id}", s.requireAuth(s.handleUpdateFile))
 	mux.HandleFunc("DELETE /api/files/{id}", s.requireAuth(s.handleDeleteFile))
 	mux.HandleFunc("GET /api/shared", s.requireAuth(s.handleSharedWithMe))
@@ -71,6 +72,7 @@ func main() {
 	mux.HandleFunc("DELETE /api/links/{id}", s.requireAuth(s.handleDeleteLink))
 	mux.HandleFunc("GET /api/public/{token}", s.handlePublicMeta)
 	mux.HandleFunc("GET /api/public/{token}/download", s.handlePublicDownload)
+	mux.HandleFunc("GET /api/public/{token}/stream", s.handlePublicStream)
 	mux.HandleFunc("POST /api/public/{token}/upload", s.handlePublicUpload)
 
 	// Admin

@@ -255,6 +255,23 @@ func (s *Server) handleDownload(w http.ResponseWriter, r *http.Request) {
 	s.serveFileContent(w, r, f, r.URL.Query().Get("inline") == "1")
 }
 
+// GET /api/files/{id}/stream?start=<sec> — video playback stream
+func (s *Server) handleStream(w http.ResponseWriter, r *http.Request) {
+	u := userFrom(r)
+	id, _ := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	f, err := s.store.GetFile(id)
+	if err != nil || f.IsFolder {
+		writeErr(w, 404, "not found")
+		return
+	}
+	perm, _ := s.store.AccessFor(id, u)
+	if perm == "" {
+		writeErr(w, 403, "no access")
+		return
+	}
+	s.serveStream(w, r, f)
+}
+
 func (s *Server) serveFileContent(w http.ResponseWriter, r *http.Request, f *FileItem, inline bool) {
 	path := filepath.Join(s.store.StorageDir(), f.storagePath)
 	file, err := os.Open(path)
