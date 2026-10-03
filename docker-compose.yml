@@ -1,0 +1,21 @@
+services:
+  clouddrive:
+    build: .
+    image: clouddrive:latest
+    container_name: clouddrive
+    restart: unless-stopped
+    ports:
+      - "8080:8080"          # HTTP only — Postgres stays loopback-only inside the container
+    environment:
+      ADMIN_USER: ${ADMIN_USER:-admin}
+      ADMIN_PASS: ${ADMIN_PASS:-admin123}
+      # POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-}   # internal DB password; defaults to a random one persisted in /data/.dbpass
+      # STORAGE_DIR: /data/app/storage              # pin the blob storage path (disables the admin UI switcher)
+    volumes:
+      - clouddrive-data:/data                       # file blobs, .dbpass, postgres.log
+      - clouddrive-pg:/var/lib/postgresql/data      # postgres cluster
+      # - /mnt/mydisk:/mnt/mydisk                   # optional: expose a host disk for Admin → Storage
+
+volumes:
+  clouddrive-data:
+  clouddrive-pg:

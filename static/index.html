@@ -1,0 +1,131 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>CloudDrive</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'><path fill='%234f7cff' d='M7 18a5 5 0 0 1-.9-9.92A7 7 0 0 1 19.5 9.6 4.5 4.5 0 0 1 18.5 18H7z'/></svg>">
+<link rel="stylesheet" href="/css/styles.css">
+</head>
+<body>
+
+<!-- ============ LOGIN ============ -->
+<div id="login-view" class="login-view hidden">
+  <div class="login-card">
+    <div class="login-logo">
+      <svg viewBox="0 0 24 24" width="44" height="44"><path fill="#4f7cff" d="M7 18a5 5 0 0 1-.9-9.92A7 7 0 0 1 19.5 9.6 4.5 4.5 0 0 1 18.5 18H7z"/></svg>
+      <h1>CloudDrive</h1>
+    </div>
+    <p class="login-sub">Sign in to your account</p>
+    <form id="login-form">
+      <label>Username
+        <input id="login-username" type="text" autocomplete="username" required autofocus>
+      </label>
+      <label>Password
+        <input id="login-password" type="password" autocomplete="current-password" required>
+      </label>
+      <div id="login-error" class="form-error hidden"></div>
+      <button type="submit" class="btn btn-primary btn-block">Sign in</button>
+    </form>
+  </div>
+</div>
+
+<!-- ============ APP ============ -->
+<div id="app" class="app hidden">
+  <aside class="sidebar">
+    <div class="brand">
+      <svg viewBox="0 0 24 24" width="28" height="28"><path fill="#4f7cff" d="M7 18a5 5 0 0 1-.9-9.92A7 7 0 0 1 19.5 9.6 4.5 4.5 0 0 1 18.5 18H7z"/></svg>
+      <span>CloudDrive</span>
+    </div>
+    <button id="btn-new" class="btn btn-primary btn-new">
+      <svg viewBox="0 0 24 24" width="16" height="16"><path fill="currentColor" d="M11 5h2v6h6v2h-6v6h-2v-6H5v-2h6z"/></svg>
+      New
+    </button>
+    <nav class="nav" id="nav">
+      <a data-nav="drive" class="nav-item active">
+        <svg viewBox="0 0 24 24"><path fill="currentColor" d="M10 4H4a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-8l-2-2z"/></svg>
+        My Drive</a>
+      <a data-nav="shared" class="nav-item">
+        <svg viewBox="0 0 24 24"><path fill="currentColor" d="M16 11c1.66 0 3-1.34 3-3s-1.34-3-3-3-3 1.34-3 3 1.34 3 3 3zm-8 0c1.66 0 3-1.34 3-3S9.66 5 8 5 5 6.34 5 8s1.34 3 3 3zm0 2c-2.33 0-7 1.17-7 3.5V19h14v-2.5C15 14.17 10.33 13 8 13zm8 0c-.29 0-.62.02-.97.05 1.16.84 1.97 1.97 1.97 3.45V19h6v-2.5c0-2.33-4.67-3.5-7-3.5z"/></svg>
+        Shared with me</a>
+      <a data-nav="spaces" class="nav-item">
+        <svg viewBox="0 0 24 24"><path fill="currentColor" d="M19.35 10.04A7.49 7.49 0 0 0 12 4C9.11 4 6.6 5.64 5.35 8.04A5.994 5.994 0 0 0 0 14c0 3.31 2.69 6 6 6h13c2.76 0 5-2.24 5-5 0-2.64-2.05-4.78-4.65-4.96z"/></svg>
+        Shared Spaces</a>
+      <a data-nav="gallery" class="nav-item">
+        <svg viewBox="0 0 24 24"><path fill="currentColor" d="M21 19V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2zM8.5 11l2.5 3.01L14.5 10l4.5 6H5l3.5-5z"/></svg>
+        Gallery</a>
+      <a data-nav="links" class="nav-item">
+        <svg viewBox="0 0 24 24"><path fill="currentColor" d="M3.9 12a5 5 0 0 1 5-5h4v2h-4a3 3 0 0 0 0 6h4v2h-4a5 5 0 0 1-5-5zm7-1h6v2h-6v-2zm5-4h-4v2h4a3 3 0 0 1 0 6h-4v2h4a5 5 0 0 0 0-10z" transform="translate(0,2) scale(0.9)"/></svg>
+        My Links</a>
+    </nav>
+    <div class="nav-section hidden" id="admin-nav">
+      <div class="nav-label">Admin</div>
+      <a data-nav="admin-overview" class="nav-item">
+        <svg viewBox="0 0 24 24"><path fill="currentColor" d="M3 13h8V3H3v10zm0 8h8v-6H3v6zm10 0h8V11h-8v10zm0-18v6h8V3h-8z"/></svg>
+        Overview</a>
+      <a data-nav="admin-users" class="nav-item">
+        <svg viewBox="0 0 24 24"><path fill="currentColor" d="M12 12a5 5 0 1 0-5-5 5 5 0 0 0 5 5zm0 2c-3.33 0-10 1.67-10 5v3h20v-3c0-3.33-6.67-5-10-5z"/></svg>
+        Users</a>
+      <a data-nav="admin-storage" class="nav-item">
+        <svg viewBox="0 0 24 24"><path fill="currentColor" d="M2 20h20v-4H2v4zm2-3h2v2H4v-2zM2 4v4h20V4H2zm4 3H4V5h2v2zm-4 7h20v-4H2v4zm2-3h2v2H4v-2z"/></svg>
+        Storage</a>
+    </div>
+    <div class="sidebar-foot">
+      <div class="user-chip" id="user-chip">
+        <div class="avatar" id="user-avatar">?</div>
+        <div class="user-meta">
+          <div class="user-name" id="user-name"></div>
+          <div class="user-role" id="user-role"></div>
+        </div>
+        <button class="icon-btn" id="btn-logout" title="Sign out">
+          <svg viewBox="0 0 24 24"><path fill="currentColor" d="M16 13v-2H7V8l-5 4 5 4v-3zM20 3H10v2h10v14H10v2h10a2 2 0 0 0 2-2V5a2 2 0 0 0-2-2z"/></svg>
+        </button>
+      </div>
+    </div>
+  </aside>
+
+  <main class="main">
+    <header class="topbar">
+      <div class="breadcrumbs" id="breadcrumbs"></div>
+      <div class="topbar-right">
+        <div class="search-box" id="search-box">
+          <svg viewBox="0 0 24 24"><path fill="currentColor" d="M15.5 14h-.79l-.28-.27a6.5 6.5 0 1 0-.7.7l.27.28v.79l5 4.99L20.49 19l-4.99-5zm-6 0A4.5 4.5 0 1 1 14 9.5 4.5 4.5 0 0 1 9.5 14z"/></svg>
+          <input id="search-input" placeholder="Search files…">
+        </div>
+        <div class="view-toggle" id="view-toggle">
+          <button data-view="grid" class="icon-btn active" title="Grid view">
+            <svg viewBox="0 0 24 24"><path fill="currentColor" d="M3 3h8v8H3zm10 0h8v8h-8zM3 13h8v8H3zm10 0h8v8h-8z"/></svg>
+          </button>
+          <button data-view="list" class="icon-btn" title="List view">
+            <svg viewBox="0 0 24 24"><path fill="currentColor" d="M3 5h18v2H3zm0 6h18v2H3zm0 6h18v2H3z"/></svg>
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <div class="toolbar" id="toolbar">
+      <button class="btn" id="btn-upload">
+        <svg viewBox="0 0 24 24"><path fill="currentColor" d="M9 16h6v-6h4l-7-7-7 7h4zm-4 2h14v2H5z"/></svg>
+        Upload</button>
+      <button class="btn" id="btn-folder">
+        <svg viewBox="0 0 24 24"><path fill="currentColor" d="M20 6h-8l-2-2H4a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2zm-1 8h-3v3h-2v-3h-3v-2h3V9h2v3h3z"/></svg>
+        New folder</button>
+      <span class="toolbar-hint" id="toolbar-hint"></span>
+    </div>
+
+    <div id="content" class="content"></div>
+  </main>
+</div>
+
+<!-- modals & misc -->
+<div id="modal-root"></div>
+<div id="ctx-root"></div>
+<div id="lightbox-root"></div>
+<div id="toast-root"></div>
+<input type="file" id="file-input" multiple hidden>
+<div id="drop-overlay" class="drop-overlay hidden"><div>Drop files to upload</div></div>
+
+<script src="/js/preview.js"></script>
+<script src="/js/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,63 @@
+# CloudDrive
+
+Google Drive-like file storage app: Go backend (stdlib net/http + PostgreSQL via pgx, bcrypt sessions) serving a static HTML/CSS/JS frontend embedded via go:embed.
+
+## Docker (primary deployment)
+
+Single all-in-one image: PostgreSQL runs inside the container bound to 127.0.0.1
+only — port 5432 is never published to the host. Only HTTP 8080 is exposed.
+
+```bash
+docker build -t clouddrive .
+docker run -d --name clouddrive -p 8080:8080 \
+  -v clouddrive-data:/data -v clouddrive-pg:/var/lib/postgresql/data \
+  clouddrive
+```
+
+Or with Compose (equivalent; `ADMIN_USER`/`ADMIN_PASS`/`POSTGRES_PASSWORD` overridable via env or `.env`):
+
+```bash
+docker compose up -d --build
+```
+
+- `docker-entrypoint.sh` inits PGDATA, starts postgres on loopback, creates the
+  `clouddrive` role/db, then execs the app (graceful stop via trap).
+- Internal DB password: `POSTGRES_PASSWORD` env, else a random one persisted in
+  `/data/.dbpass`.
+- Persistent state: `/data` (file blobs, `.dbpass`, postgres.log) and
+  `/var/lib/postgresql/data` (pg cluster).
+
+## Local dev (no docker)
+
+Go is installed at `~/sdk/go` (not on PATH):
+
+```bash
+export PATH=$HOME/sdk/go/bin:$PATH
+go build -o clouddrive .
+# requires a reachable postgres; set DATABASE_URL
+DATABASE_URL="postgres://user:pass@127.0.0.1:5432/clouddrive?sslmode=disable" ./clouddrive
+```
+
+## Configuration (env vars)
+
+- `ADDR` — listen address (default `:8080`)
+- `DATABASE_URL` — postgres DSN (default `postgres://clouddrive:clouddrive@127.0.0.1:5432/clouddrive?sslmode=disable`)
+- `DATADIR` — file blob storage dir (default `./data`, container `/data/app`)
+- `ADMIN_USER` / `ADMIN_PASS` — superadmin seeded on first run (default `admin` / `admin123`)
+- `POSTGRES_DB` / `POSTGRES_USER` / `POSTGRES_PASSWORD` / `PGDATA` — container-internal DB knobs
+- `STORAGE_DIR` — pins the blob storage path (disables the admin UI's storage switcher). Without it, admins pick the path under Admin → Storage; choice persists in the `settings` table.
+- To expose a host disk in the container, bind-mount it (`-v /mnt/mydisk:/mnt/mydisk`) and ensure it's writable by uid 70 (postgres user); then select it in Admin → Storage.
+
+## Layout
+
+- `main.go` — routes & bootstrap; `store.go` — schema/queries (pgx, `$N` placeholders); `auth.go`, `files.go`, `sharing.go`, `admin.go` — handlers; `context.go` — request user helpers
+- `static/` — index.html + js/app.js (SPA), share.html + js/share.js (public link page), css/styles.css
+- `static/js/preview.js` — shared preview engine (image/video/audio/pdf/markdown/docx/xlsx/csv/text). Viewers vendored in `static/vendor/`: marked 15, DOMPurify 3, mammoth 1.9, SheetJS 0.18.5 — lazy-loaded via `cdLoadScript`.
+- `serveFileContent` sniffs Content-Type when stored mime is octet-stream (files uploaded without a type still preview correctly).
+- Permission model: `owner` > `editor` > `viewer`; shares propagate to folder descendants via ancestor walk (`AccessFor`)
+- Admin user-content management: Admin → Users → click a username or `⋯` → "Browse files" opens that user's drive (`GET /api/admin/users/{id}/files`, `state.browseUser` in app.js routes listing/search via `filesBase()`). Mutations go through the normal file APIs — admins get `owner` access via `AccessFor`. Root uploads/folder-creates attribute ownership via `owner` form field / `owner_id` JSON field (admin-only).
+- Shared spaces: a space = a root folder + a `shares` row with `grantee_id NULL` (wildcard = everyone, incl. future users). `AccessFor` matches wildcard grants. Space roots can only be renamed/moved/deleted by owner/admin (`IsSpaceRoot` guard in update/delete handlers). Endpoints: `GET/POST /api/spaces`. Files uploaded into a space are owned by the space owner.
+
+## Testing
+
+`go vet ./... && go build`. E2E: docker build → run → login → folder → upload → share → public link. Postgres must not be reachable on host port 5432.

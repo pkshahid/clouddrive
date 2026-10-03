@@ -1,0 +1,999 @@
+package main
+
+import (
+	"crypto/rand"
+	"database/sql"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+
+	"golang.org/x/crypto/bcrypt"
+	_ "github.com/jackc/pgx/v5/stdlib"
+)
+
+type Store struct {
+	db         *sql.DB
+	dataDir    string
+	storageDir string
+	storageMu  sync.RWMutex
+}
+
+type User struct {
+	ID          int64     `json:"id"`
+	Username    string    `json:"username"`
+	DisplayName string    `json:"display_name"`
+	Role        string    `json:"role"`
+	CreatedAt   time.Time `json:"created_at"`
+	UsedBytes   int64     `json:"used_bytes,omitempty"`
+}
+
+type FileItem struct {
+	ID          int64     `json:"id"`
+	OwnerID     int64     `json:"owner_id"`
+	OwnerName   string    `json:"owner_name,omitempty"`
+	ParentID    *int64    `json:"parent_id"`
+	Name        string    `json:"name"`
+	IsFolder    bool      `json:"is_folder"`
+	MimeType    string    `json:"mime_type"`
+	Size        int64     `json:"size"`
+	Permission  string    `json:"permission,omitempty"`
+	SharedCount int       `json:"shared_count,omitempty"`
+	LinkCount   int       `json:"link_count,omitempty"`
+	ItemCount   int       `json:"item_count,omitempty"`
+	CreatedAt   time.Time `json:"created_at"`
+	UpdatedAt   time.Time `json:"updated_at"`
+	storagePath string
+}
+
+type Share struct {
+	ID            int64     `json:"id"`
+	FileID        int64     `json:"file_id"`
+	OwnerID       int64     `json:"owner_id"`
+	GranteeID     int64     `json:"grantee_id"`
+	GranteeName   string    `json:"grantee_name,omitempty"`
+	GranteeUser   string    `json:"grantee_username,omitempty"`
+	Permission    string    `json:"permission"`
+	CreatedAt     time.Time `json:"created_at"`
+	FileName      string    `json:"file_name,omitempty"`
+	FileIsFolder  bool      `json:"file_is_folder,omitempty"`
+	FileMime      string    `json:"file_mime,omitempty"`
+	FileSize      int64     `json:"file_size,omitempty"`
+	OwnerUsername string    `json:"owner_username,omitempty"`
+}
+
+type Link struct {
+	ID         int64      `json:"id"`
+	Token      string     `json:"token"`
+	FileID     int64      `json:"file_id"`
+	OwnerID    int64      `json:"owner_id"`
+	FileName   string     `json:"file_name,omitempty"`
+	Permission string     `json:"permission"`
+	ExpiresAt  *time.Time `json:"expires_at"`
+	CreatedAt  time.Time  `json:"created_at"`
+}
+
+func OpenStore(dataDir, dsn string) (*Store, error) {
+	if err := os.MkdirAll(dataDir, 0o755); err != nil {
+		return nil, err
+	}
+	db, err := sql.Open("pgx", dsn)
+	if err != nil {
+		return nil, err
+	}
+	// wait for postgres to accept connections (container boot)
+	var pingErr error
+	for i := 0; i < 60; i++ {
+		if pingErr = db.Ping(); pingErr == nil {
+			break
+		}
+		time.Sleep(time.Second)
+	}
+	if pingErr != nil {
+		return nil, fmt.Errorf("database unreachable: %w", pingErr)
+	}
+	s := &Store{db: db, dataDir: dataDir}
+	if err := s.migrate(); err != nil {
+		return nil, err
+	}
+	if err := s.loadStorageDir(); err != nil {
+		return nil, err
+	}
+	return s, nil
+}
+
+func (s *Store) Close() error { return s.db.Close() }
+
+func (s *Store) DefaultStorageDir() string { return filepath.Join(s.dataDir, "storage") }
+
+func (s *Store) StorageDir() string {
+	s.storageMu.RLock()
+	defer s.storageMu.RUnlock()
+	return s.storageDir
+}
+
+// StorageLocked reports whether the storage dir is pinned by STORAGE_DIR env.
+func (s *Store) StorageLocked() bool { return os.Getenv("STORAGE_DIR") != "" }
+
+// loadStorageDir resolves: STORAGE_DIR env > settings table > default.
+func (s *Store) loadStorageDir() error {
+	dir := os.Getenv("STORAGE_DIR")
+	if dir == "" {
+		s.db.QueryRow(`SELECT value FROM settings WHERE key='storage_dir'`).Scan(&dir)
+	}
+	if dir == "" {
+		dir = s.DefaultStorageDir()
+	}
+	abs, err := filepath.Abs(dir)
+	if err != nil {
+		return err
+	}
+	s.storageDir = abs
+	return nil
+}
+
+// SetStorageDir validates and switches the blob storage directory.
+// When migrate is true, existing files are moved to the new directory.
+func (s *Store) SetStorageDir(dir string, migrate bool) (moved, failed int, err error) {
+	if s.StorageLocked() {
+		return 0, 0, errors.New("storage path is set by STORAGE_DIR env and cannot be changed here")
+	}
+	abs, err := filepath.Abs(dir)
+	if err != nil {
+		return 0, 0, errors.New("invalid path")
+	}
+	old := s.StorageDir()
+	if abs == old {
+		return 0, 0, errors.New("already using this path")
+	}
+	// cannot nest inside the old dir (would break a move)
+	if rel, rerr := filepath.Rel(old, abs); rerr == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return 0, 0, errors.New("new path cannot be inside the current storage directory")
+	}
+	if err := os.MkdirAll(abs, 0o755); err != nil {
+		return 0, 0, fmt.Errorf("cannot create directory: %w", err)
+	}
+	// writability probe
+	tf, err := os.CreateTemp(abs, ".clouddrive-write-test")
+	if err != nil {
+		return 0, 0, fmt.Errorf("path is not writable: %w", err)
+	}
+	tf.Close()
+	os.Remove(tf.Name())
+
+	if migrate {
+		entries, rerr := os.ReadDir(old)
+		if rerr == nil {
+			for _, e := range entries {
+				if e.IsDir() || strings.HasPrefix(e.Name(), ".") {
+					continue
+				}
+				src := filepath.Join(old, e.Name())
+				dst := filepath.Join(abs, e.Name())
+				if rerr := os.Rename(src, dst); rerr != nil {
+					// cross-device move: copy then remove
+					if cerr := copyFile(src, dst); cerr != nil {
+						failed++
+						continue
+					}
+					os.Remove(src)
+				}
+				moved++
+			}
+		}
+	}
+
+	if _, err := s.db.Exec(`INSERT INTO settings (key, value) VALUES ('storage_dir', $1)
+		ON CONFLICT (key) DO UPDATE SET value=excluded.value`, abs); err != nil {
+		return moved, failed, err
+	}
+	s.storageMu.Lock()
+	s.storageDir = abs
+	s.storageMu.Unlock()
+	return moved, failed, nil
+}
+
+func copyFile(src, dst string) error {
+	in, err := os.Open(src)
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+	out, err := os.Create(dst)
+	if err != nil {
+		return err
+	}
+	if _, err := io.Copy(out, in); err != nil {
+		out.Close()
+		os.Remove(dst)
+		return err
+	}
+	return out.Close()
+}
+
+func (s *Store) migrate() error {
+	schema := `
+	CREATE TABLE IF NOT EXISTS users (
+		id BIGSERIAL PRIMARY KEY,
+		username TEXT UNIQUE NOT NULL,
+		password_hash TEXT NOT NULL,
+		display_name TEXT NOT NULL,
+		role TEXT NOT NULL DEFAULT 'user',
+		created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+	);
+	CREATE TABLE IF NOT EXISTS sessions (
+		token TEXT PRIMARY KEY,
+		user_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+		created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+		expires_at TIMESTAMPTZ NOT NULL
+	);
+	CREATE TABLE IF NOT EXISTS files (
+		id BIGSERIAL PRIMARY KEY,
+		owner_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+		parent_id BIGINT REFERENCES files(id) ON DELETE CASCADE,
+		name TEXT NOT NULL,
+		is_folder BOOLEAN NOT NULL DEFAULT false,
+		mime_type TEXT NOT NULL DEFAULT '',
+		size BIGINT NOT NULL DEFAULT 0,
+		storage_path TEXT NOT NULL DEFAULT '',
+		created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+		updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+	);
+	CREATE TABLE IF NOT EXISTS shares (
+		id BIGSERIAL PRIMARY KEY,
+		file_id BIGINT NOT NULL REFERENCES files(id) ON DELETE CASCADE,
+		owner_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+		grantee_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+		permission TEXT NOT NULL DEFAULT 'viewer',
+		created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+		UNIQUE(file_id, grantee_id)
+	);
+	CREATE TABLE IF NOT EXISTS links (
+		id BIGSERIAL PRIMARY KEY,
+		token TEXT UNIQUE NOT NULL,
+		file_id BIGINT NOT NULL REFERENCES files(id) ON DELETE CASCADE,
+		owner_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+		permission TEXT NOT NULL DEFAULT 'viewer',
+		expires_at TIMESTAMPTZ,
+		created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+	);
+	CREATE INDEX IF NOT EXISTS idx_files_owner_parent ON files(owner_id, parent_id);
+	CREATE INDEX IF NOT EXISTS idx_files_parent ON files(parent_id);
+	CREATE INDEX IF NOT EXISTS idx_shares_grantee ON shares(grantee_id);
+	CREATE INDEX IF NOT EXISTS idx_shares_file ON shares(file_id);
+	CREATE TABLE IF NOT EXISTS settings (
+		key TEXT PRIMARY KEY,
+		value TEXT NOT NULL
+	);
+	CREATE INDEX IF NOT EXISTS idx_links_file ON links(file_id);
+	-- shared spaces: grantee_id NULL means "shared with everyone"
+	ALTER TABLE shares ALTER COLUMN grantee_id DROP NOT NULL;
+	CREATE UNIQUE INDEX IF NOT EXISTS idx_shares_everyone ON shares(file_id) WHERE grantee_id IS NULL;
+	`
+	_, err := s.db.Exec(schema)
+	return err
+}
+
+func randToken(n int) string {
+	b := make([]byte, n)
+	rand.Read(b)
+	return hex.EncodeToString(b)
+}
+
+// ---------- Users ----------
+
+func (s *Store) SeedAdmin(username, password string) error {
+	var count int
+	if err := s.db.QueryRow(`SELECT COUNT(*) FROM users`).Scan(&count); err != nil {
+		return err
+	}
+	if count > 0 {
+		return nil
+	}
+	_, err := s.CreateUser(username, password, "Administrator", "admin")
+	if err != nil {
+		return err
+	}
+	fmt.Printf("Created superadmin account: %s\n", username)
+	return nil
+}
+
+func (s *Store) CreateUser(username, password, displayName, role string) (*User, error) {
+	username = strings.TrimSpace(strings.ToLower(username))
+	if username == "" || len(username) < 2 {
+		return nil, errors.New("username must be at least 2 characters")
+	}
+	if len(password) < 6 {
+		return nil, errors.New("password must be at least 6 characters")
+	}
+	if displayName == "" {
+		displayName = username
+	}
+	if role != "admin" {
+		role = "user"
+	}
+	hash, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
+	if err != nil {
+		return nil, err
+	}
+	var id int64
+	err = s.db.QueryRow(`INSERT INTO users (username, password_hash, display_name, role) VALUES ($1,$2,$3,$4) RETURNING id`,
+		username, string(hash), displayName, role).Scan(&id)
+	if err != nil {
+		if strings.Contains(err.Error(), "duplicate key") {
+			return nil, errors.New("username already exists")
+		}
+		return nil, err
+	}
+	return s.GetUser(id)
+}
+
+func (s *Store) GetUser(id int64) (*User, error) {
+	u := &User{}
+	err := s.db.QueryRow(`SELECT id, username, display_name, role, created_at FROM users WHERE id=$1`, id).
+		Scan(&u.ID, &u.Username, &u.DisplayName, &u.Role, &u.CreatedAt)
+	if err != nil {
+		return nil, err
+	}
+	return u, nil
+}
+
+func (s *Store) GetUserByName(username string) (*User, error) {
+	u := &User{}
+	err := s.db.QueryRow(`SELECT id, username, display_name, role, created_at FROM users WHERE username=$1`,
+		strings.ToLower(username)).
+		Scan(&u.ID, &u.Username, &u.DisplayName, &u.Role, &u.CreatedAt)
+	if err != nil {
+		return nil, err
+	}
+	return u, nil
+}
+
+func (s *Store) CheckPassword(username, password string) (*User, error) {
+	u := &User{}
+	var hash string
+	err := s.db.QueryRow(`SELECT id, username, display_name, role, created_at, password_hash FROM users WHERE username=$1`,
+		strings.ToLower(username)).
+		Scan(&u.ID, &u.Username, &u.DisplayName, &u.Role, &u.CreatedAt, &hash)
+	if err != nil {
+		return nil, errors.New("invalid credentials")
+	}
+	if bcrypt.CompareHashAndPassword([]byte(hash), []byte(password)) != nil {
+		return nil, errors.New("invalid credentials")
+	}
+	return u, nil
+}
+
+func (s *Store) ListUsers() ([]User, error) {
+	rows, err := s.db.Query(`
+		SELECT u.id, u.username, u.display_name, u.role, u.created_at,
+		       COALESCE((SELECT SUM(size) FROM files WHERE owner_id=u.id AND is_folder=false),0)
+		FROM users u ORDER BY u.id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []User
+	for rows.Next() {
+		var u User
+		if err := rows.Scan(&u.ID, &u.Username, &u.DisplayName, &u.Role, &u.CreatedAt, &u.UsedBytes); err != nil {
+			return nil, err
+		}
+		out = append(out, u)
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) UpdateUser(id int64, role, password, displayName string) error {
+	if displayName != "" {
+		if _, err := s.db.Exec(`UPDATE users SET display_name=$1 WHERE id=$2`, displayName, id); err != nil {
+			return err
+		}
+	}
+	if role == "admin" || role == "user" {
+		if _, err := s.db.Exec(`UPDATE users SET role=$1 WHERE id=$2`, role, id); err != nil {
+			return err
+		}
+	}
+	if password != "" {
+		if len(password) < 6 {
+			return errors.New("password must be at least 6 characters")
+		}
+		hash, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
+		if err != nil {
+			return err
+		}
+		if _, err := s.db.Exec(`UPDATE users SET password_hash=$1 WHERE id=$2`, string(hash), id); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (s *Store) DeleteUser(id int64) error {
+	paths, err := s.storagePathsOfOwner(id)
+	if err != nil {
+		return err
+	}
+	if _, err := s.db.Exec(`DELETE FROM users WHERE id=$1`, id); err != nil {
+		return err
+	}
+	for _, p := range paths {
+		os.Remove(filepath.Join(s.StorageDir(), p))
+	}
+	return nil
+}
+
+func (s *Store) storagePathsOfOwner(ownerID int64) ([]string, error) {
+	rows, err := s.db.Query(`SELECT storage_path FROM files WHERE owner_id=$1 AND is_folder=false AND storage_path != ''`, ownerID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var paths []string
+	for rows.Next() {
+		var p string
+		if err := rows.Scan(&p); err != nil {
+			return nil, err
+		}
+		paths = append(paths, p)
+	}
+	return paths, rows.Err()
+}
+
+// ---------- Sessions ----------
+
+func (s *Store) CreateSession(userID int64) (string, error) {
+	token := randToken(32)
+	_, err := s.db.Exec(`INSERT INTO sessions (token, user_id, expires_at) VALUES ($1,$2,$3)`,
+		token, userID, time.Now().Add(7*24*time.Hour))
+	return token, err
+}
+
+func (s *Store) SessionUser(token string) (*User, error) {
+	var userID int64
+	var exp time.Time
+	err := s.db.QueryRow(`SELECT user_id, expires_at FROM sessions WHERE token=$1`, token).Scan(&userID, &exp)
+	if err != nil {
+		return nil, err
+	}
+	if time.Now().After(exp) {
+		s.db.Exec(`DELETE FROM sessions WHERE token=$1`, token)
+		return nil, errors.New("session expired")
+	}
+	return s.GetUser(userID)
+}
+
+func (s *Store) DeleteSession(token string) {
+	s.db.Exec(`DELETE FROM sessions WHERE token=$1`, token)
+}
+
+// ---------- Files ----------
+
+func (s *Store) scanFile(row *sql.Row) (*FileItem, error) {
+	f := &FileItem{}
+	err := row.Scan(&f.ID, &f.OwnerID, &f.ParentID, &f.Name, &f.IsFolder, &f.MimeType,
+		&f.Size, &f.storagePath, &f.CreatedAt, &f.UpdatedAt)
+	if err != nil {
+		return nil, err
+	}
+	return f, nil
+}
+
+const fileCols = `id, owner_id, parent_id, name, is_folder, mime_type, size, storage_path, created_at, updated_at`
+
+func (s *Store) GetFile(id int64) (*FileItem, error) {
+	return s.scanFile(s.db.QueryRow(`SELECT `+fileCols+` FROM files WHERE id=$1`, id))
+}
+
+func (s *Store) CreateFolder(ownerID int64, parentID *int64, name string) (*FileItem, error) {
+	name = strings.TrimSpace(name)
+	if name == "" || strings.ContainsAny(name, "/\\") {
+		return nil, errors.New("invalid folder name")
+	}
+	var id int64
+	err := s.db.QueryRow(`INSERT INTO files (owner_id, parent_id, name, is_folder) VALUES ($1,$2,$3,true) RETURNING id`,
+		ownerID, parentID, name).Scan(&id)
+	if err != nil {
+		return nil, err
+	}
+	return s.GetFile(id)
+}
+
+func (s *Store) CreateFile(ownerID int64, parentID *int64, name, mime string, size int64, storagePath string) (*FileItem, error) {
+	var id int64
+	err := s.db.QueryRow(`INSERT INTO files (owner_id, parent_id, name, is_folder, mime_type, size, storage_path)
+		VALUES ($1,$2,$3,false,$4,$5,$6) RETURNING id`, ownerID, parentID, name, mime, size, storagePath).Scan(&id)
+	if err != nil {
+		return nil, err
+	}
+	return s.GetFile(id)
+}
+
+func (s *Store) ListChildren(ownerID int64, parentID *int64) ([]FileItem, error) {
+	var rows *sql.Rows
+	var err error
+	if parentID == nil {
+		rows, err = s.db.Query(`SELECT `+fileCols+` FROM files WHERE owner_id=$1 AND parent_id IS NULL ORDER BY is_folder DESC, lower(name)`, ownerID)
+	} else {
+		rows, err = s.db.Query(`SELECT `+fileCols+` FROM files WHERE owner_id=$1 AND parent_id=$2 ORDER BY is_folder DESC, lower(name)`, ownerID, *parentID)
+	}
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	return s.scanFileRows(rows)
+}
+
+func (s *Store) ListChildrenAny(parentID int64) ([]FileItem, error) {
+	rows, err := s.db.Query(`SELECT `+fileCols+` FROM files WHERE parent_id=$1 ORDER BY is_folder DESC, lower(name)`, parentID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	return s.scanFileRows(rows)
+}
+
+func (s *Store) scanFileRows(rows *sql.Rows) ([]FileItem, error) {
+	var out []FileItem
+	for rows.Next() {
+		var f FileItem
+		if err := rows.Scan(&f.ID, &f.OwnerID, &f.ParentID, &f.Name, &f.IsFolder, &f.MimeType,
+			&f.Size, &f.storagePath, &f.CreatedAt, &f.UpdatedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, f)
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) SearchFiles(ownerID int64, q string) ([]FileItem, error) {
+	rows, err := s.db.Query(`SELECT `+fileCols+` FROM files WHERE owner_id=$1 AND name ILIKE $2 ORDER BY is_folder DESC, lower(name) LIMIT 200`,
+		ownerID, "%"+q+"%")
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	return s.scanFileRows(rows)
+}
+
+func (s *Store) GalleryFiles(ownerID int64) ([]FileItem, error) {
+	rows, err := s.db.Query(`SELECT `+fileCols+` FROM files
+		WHERE owner_id=$1 AND is_folder=false AND (mime_type LIKE 'image/%' OR mime_type LIKE 'video/%')
+		ORDER BY created_at DESC`, ownerID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	return s.scanFileRows(rows)
+}
+
+func (s *Store) UpdateFile(id int64, name string, parentID *int64, moveSet bool) error {
+	if name != "" {
+		if strings.ContainsAny(name, "/\\") {
+			return errors.New("invalid name")
+		}
+		if _, err := s.db.Exec(`UPDATE files SET name=$1, updated_at=now() WHERE id=$2`, name, id); err != nil {
+			return err
+		}
+	}
+	if moveSet {
+		if _, err := s.db.Exec(`UPDATE files SET parent_id=$1, updated_at=now() WHERE id=$2`, parentID, id); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// descendantIDs returns all descendant file IDs (for recursive delete/permission checks).
+func (s *Store) descendantIDs(rootID int64) ([]int64, error) {
+	var ids []int64
+	var walk func(id int64) error
+	walk = func(id int64) error {
+		rows, err := s.db.Query(`SELECT id FROM files WHERE parent_id=$1`, id)
+		if err != nil {
+			return err
+		}
+		var kids []int64
+		for rows.Next() {
+			var k int64
+			if err := rows.Scan(&k); err != nil {
+				rows.Close()
+				return err
+			}
+			kids = append(kids, k)
+		}
+		rows.Close()
+		for _, k := range kids {
+			ids = append(ids, k)
+			if err := walk(k); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	return ids, walk(rootID)
+}
+
+func (s *Store) isDescendant(ancestorID, id int64) (bool, error) {
+	cur := id
+	for i := 0; i < 1000; i++ {
+		var parentID *int64
+		err := s.db.QueryRow(`SELECT parent_id FROM files WHERE id=$1`, cur).Scan(&parentID)
+		if err != nil {
+			return false, err
+		}
+		if parentID == nil {
+			return false, nil
+		}
+		if *parentID == ancestorID {
+			return true, nil
+		}
+		cur = *parentID
+	}
+	return false, nil
+}
+
+func (s *Store) DeleteFile(id int64) error {
+	ids, err := s.descendantIDs(id)
+	if err != nil {
+		return err
+	}
+	ids = append(ids, id)
+	ph := make([]string, len(ids))
+	args := make([]any, len(ids))
+	for i, v := range ids {
+		ph[i] = fmt.Sprintf("$%d", i+1)
+		args[i] = v
+	}
+	in := strings.Join(ph, ",")
+	var paths []string
+	rows, err := s.db.Query(`SELECT storage_path FROM files WHERE id IN (`+in+`) AND is_folder=false AND storage_path != ''`, args...)
+	if err != nil {
+		return err
+	}
+	for rows.Next() {
+		var p string
+		if err := rows.Scan(&p); err != nil {
+			rows.Close()
+			return err
+		}
+		paths = append(paths, p)
+	}
+	rows.Close()
+	if _, err := s.db.Exec(`DELETE FROM files WHERE id IN (`+in+`)`, args...); err != nil {
+		return err
+	}
+	for _, p := range paths {
+		os.Remove(filepath.Join(s.StorageDir(), p))
+	}
+	return nil
+}
+
+// Breadcrumb returns ancestor chain root->...->file
+func (s *Store) Breadcrumb(id int64) ([]FileItem, error) {
+	var chain []FileItem
+	cur := id
+	for i := 0; i < 100; i++ {
+		f, err := s.GetFile(cur)
+		if err != nil {
+			return nil, err
+		}
+		chain = append([]FileItem{*f}, chain...)
+		if f.ParentID == nil {
+			break
+		}
+		cur = *f.ParentID
+	}
+	return chain, nil
+}
+
+// ancestorIDs including self, from self up to root
+func (s *Store) ancestorChain(id int64) ([]int64, error) {
+	var chain []int64
+	cur := id
+	for i := 0; i < 100; i++ {
+		chain = append(chain, cur)
+		var parentID *int64
+		err := s.db.QueryRow(`SELECT parent_id FROM files WHERE id=$1`, cur).Scan(&parentID)
+		if err != nil {
+			return nil, err
+		}
+		if parentID == nil {
+			break
+		}
+		cur = *parentID
+	}
+	return chain, nil
+}
+
+// AccessFor returns "owner"|"editor"|"viewer"|"" for a user on a file.
+func (s *Store) AccessFor(fileID int64, u *User) (string, error) {
+	f, err := s.GetFile(fileID)
+	if err != nil {
+		return "", err
+	}
+	if u.Role == "admin" || f.OwnerID == u.ID {
+		return "owner", nil
+	}
+	chain, err := s.ancestorChain(fileID)
+	if err != nil {
+		return "", err
+	}
+	perm := ""
+	for _, fid := range chain {
+		var p string
+		// grantee_id NULL = shared space, open to everyone
+		err := s.db.QueryRow(`SELECT permission FROM shares WHERE file_id=$1 AND (grantee_id=$2 OR grantee_id IS NULL)
+			ORDER BY CASE permission WHEN 'editor' THEN 0 ELSE 1 END LIMIT 1`, fid, u.ID).Scan(&p)
+		if err == nil {
+			if p == "editor" {
+				return "editor", nil
+			}
+			perm = "viewer"
+		}
+	}
+	return perm, nil
+}
+
+// ---------- Shares ----------
+
+func (s *Store) AddShare(fileID, ownerID, granteeID int64, perm string) (*Share, error) {
+	if perm != "editor" {
+		perm = "viewer"
+	}
+	var id int64
+	err := s.db.QueryRow(`INSERT INTO shares (file_id, owner_id, grantee_id, permission) VALUES ($1,$2,$3,$4)
+		ON CONFLICT(file_id, grantee_id) DO UPDATE SET permission=excluded.permission
+		RETURNING id`, fileID, ownerID, granteeID, perm).Scan(&id)
+	if err != nil {
+		return nil, err
+	}
+	return s.GetShare(id)
+}
+
+func (s *Store) GetShare(id int64) (*Share, error) {
+	sh := &Share{}
+	err := s.db.QueryRow(`
+		SELECT sh.id, sh.file_id, sh.owner_id, COALESCE(sh.grantee_id,0), sh.permission, sh.created_at,
+		       COALESCE(u.display_name,'Everyone'), COALESCE(u.username,'everyone')
+		FROM shares sh LEFT JOIN users u ON u.id=sh.grantee_id WHERE sh.id=$1`, id).
+		Scan(&sh.ID, &sh.FileID, &sh.OwnerID, &sh.GranteeID, &sh.Permission, &sh.CreatedAt,
+			&sh.GranteeName, &sh.GranteeUser)
+	if err != nil {
+		return nil, err
+	}
+	return sh, nil
+}
+
+func (s *Store) ListSharesForFile(fileID int64) ([]Share, error) {
+	rows, err := s.db.Query(`
+		SELECT sh.id, sh.file_id, sh.owner_id, COALESCE(sh.grantee_id,0), sh.permission, sh.created_at,
+		       COALESCE(u.display_name,'Everyone'), COALESCE(u.username,'everyone')
+		FROM shares sh LEFT JOIN users u ON u.id=sh.grantee_id WHERE sh.file_id=$1 ORDER BY sh.id`, fileID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Share
+	for rows.Next() {
+		var sh Share
+		if err := rows.Scan(&sh.ID, &sh.FileID, &sh.OwnerID, &sh.GranteeID, &sh.Permission,
+			&sh.CreatedAt, &sh.GranteeName, &sh.GranteeUser); err != nil {
+			return nil, err
+		}
+		out = append(out, sh)
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) SharedWith(granteeID int64) ([]Share, error) {
+	rows, err := s.db.Query(`
+		SELECT sh.id, sh.file_id, sh.owner_id, COALESCE(sh.grantee_id,0), sh.permission, sh.created_at,
+		       f.name, f.is_folder, f.mime_type, f.size, ou.username
+		FROM shares sh
+		JOIN files f ON f.id = sh.file_id
+		JOIN users ou ON ou.id = sh.owner_id
+		WHERE sh.grantee_id=$1 OR (sh.grantee_id IS NULL AND sh.owner_id<>$1) ORDER BY sh.id DESC`, granteeID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Share
+	for rows.Next() {
+		var sh Share
+		if err := rows.Scan(&sh.ID, &sh.FileID, &sh.OwnerID, &sh.GranteeID, &sh.Permission,
+			&sh.CreatedAt, &sh.FileName, &sh.FileIsFolder, &sh.FileMime, &sh.FileSize, &sh.OwnerUsername); err != nil {
+			return nil, err
+		}
+		out = append(out, sh)
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) UpdateSharePerm(id int64, perm string) error {
+	if perm != "editor" && perm != "viewer" {
+		return errors.New("invalid permission")
+	}
+	_, err := s.db.Exec(`UPDATE shares SET permission=$1 WHERE id=$2`, perm, id)
+	return err
+}
+
+func (s *Store) DeleteShare(id int64) error {
+	_, err := s.db.Exec(`DELETE FROM shares WHERE id=$1`, id)
+	return err
+}
+
+func (s *Store) CountShares(fileID int64) int {
+	var n int
+	s.db.QueryRow(`SELECT COUNT(*) FROM shares WHERE file_id=$1`, fileID).Scan(&n)
+	return n
+}
+
+func (s *Store) CountLinks(fileID int64) int {
+	var n int
+	s.db.QueryRow(`SELECT COUNT(*) FROM links WHERE file_id=$1`, fileID).Scan(&n)
+	return n
+}
+
+// ---------- Links ----------
+
+func (s *Store) CreateLink(fileID, ownerID int64, perm string, expiresHours int) (*Link, error) {
+	if perm != "editor" {
+		perm = "viewer"
+	}
+	token := randToken(12)
+	var exp any
+	if expiresHours > 0 && expiresHours <= 24*365 {
+		exp = time.Now().Add(time.Duration(expiresHours) * time.Hour)
+	}
+	var id int64
+	err := s.db.QueryRow(`INSERT INTO links (token, file_id, owner_id, permission, expires_at) VALUES ($1,$2,$3,$4,$5) RETURNING id`,
+		token, fileID, ownerID, perm, exp).Scan(&id)
+	if err != nil {
+		return nil, err
+	}
+	return s.GetLink(id)
+}
+
+func (s *Store) GetLink(id int64) (*Link, error) {
+	l := &Link{}
+	err := s.db.QueryRow(`SELECT id, token, file_id, owner_id, permission, expires_at, created_at FROM links WHERE id=$1`, id).
+		Scan(&l.ID, &l.Token, &l.FileID, &l.OwnerID, &l.Permission, &l.ExpiresAt, &l.CreatedAt)
+	if err != nil {
+		return nil, err
+	}
+	return l, nil
+}
+
+func (s *Store) GetLinkByToken(token string) (*Link, error) {
+	l := &Link{}
+	err := s.db.QueryRow(`SELECT id, token, file_id, owner_id, permission, expires_at, created_at FROM links WHERE token=$1`, token).
+		Scan(&l.ID, &l.Token, &l.FileID, &l.OwnerID, &l.Permission, &l.ExpiresAt, &l.CreatedAt)
+	if err != nil {
+		return nil, err
+	}
+	if l.ExpiresAt != nil && time.Now().After(*l.ExpiresAt) {
+		return nil, errors.New("link expired")
+	}
+	return l, nil
+}
+
+func (s *Store) ListLinksForFile(fileID int64) ([]Link, error) {
+	rows, err := s.db.Query(`SELECT id, token, file_id, owner_id, permission, expires_at, created_at FROM links WHERE file_id=$1 ORDER BY id`, fileID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Link
+	for rows.Next() {
+		var l Link
+		if err := rows.Scan(&l.ID, &l.Token, &l.FileID, &l.OwnerID, &l.Permission, &l.ExpiresAt, &l.CreatedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, l)
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) DeleteLink(id int64) error {
+	_, err := s.db.Exec(`DELETE FROM links WHERE id=$1`, id)
+	return err
+}
+
+// ---------- Shared spaces ----------
+
+// IsSpaceRoot reports whether a file is a shared space root (shared with everyone).
+func (s *Store) IsSpaceRoot(fileID int64) bool {
+	var ok bool
+	s.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM shares WHERE file_id=$1 AND grantee_id IS NULL)`, fileID).Scan(&ok)
+	return ok
+}
+
+// AddShareAll grants a file to every user — the basis of a shared space.
+func (s *Store) AddShareAll(fileID, ownerID int64, perm string) error {
+	if perm != "viewer" {
+		perm = "editor"
+	}
+	_, err := s.db.Exec(`INSERT INTO shares (file_id, owner_id, grantee_id, permission) VALUES ($1,$2,NULL,$3)
+		ON CONFLICT (file_id) WHERE grantee_id IS NULL DO UPDATE SET permission=excluded.permission`,
+		fileID, ownerID, perm)
+	return err
+}
+
+// CreateSpace creates a root folder shared with all users.
+func (s *Store) CreateSpace(ownerID int64, name, perm string) (*FileItem, error) {
+	f, err := s.CreateFolder(ownerID, nil, name)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.AddShareAll(f.ID, ownerID, perm); err != nil {
+		s.DeleteFile(f.ID)
+		return nil, err
+	}
+	return f, nil
+}
+
+// ListSpaces returns all shared spaces annotated with the requester's permission.
+func (s *Store) ListSpaces(u *User) ([]FileItem, error) {
+	rows, err := s.db.Query(`
+		SELECT f.id, f.owner_id, f.parent_id, f.name, f.is_folder, f.mime_type, f.size,
+		       f.storage_path, f.created_at, f.updated_at,
+		       sh.permission, u.username,
+		       (SELECT COUNT(*) FROM files c WHERE c.parent_id=f.id)
+		FROM shares sh
+		JOIN files f ON f.id=sh.file_id
+		JOIN users u ON u.id=f.owner_id
+		WHERE sh.grantee_id IS NULL
+		ORDER BY lower(f.name)`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []FileItem
+	for rows.Next() {
+		var f FileItem
+		var perm string
+		if err := rows.Scan(&f.ID, &f.OwnerID, &f.ParentID, &f.Name, &f.IsFolder, &f.MimeType,
+			&f.Size, &f.storagePath, &f.CreatedAt, &f.UpdatedAt, &perm, &f.OwnerName, &f.ItemCount); err != nil {
+			return nil, err
+		}
+		if u.Role == "admin" || f.OwnerID == u.ID {
+			f.Permission = "owner"
+		} else {
+			f.Permission = perm
+		}
+		out = append(out, f)
+	}
+	return out, rows.Err()
+}
+
+// ---------- Stats ----------
+
+type Stats struct {
+	Users      int   `json:"users"`
+	Files      int   `json:"files"`
+	Folders    int   `json:"folders"`
+	Shares     int   `json:"shares"`
+	Links      int   `json:"links"`
+	TotalBytes int64 `json:"total_bytes"`
+}
+
+func (s *Store) Stats() (*Stats, error) {
+	st := &Stats{}
+	err := s.db.QueryRow(`
+		SELECT
+		 (SELECT COUNT(*) FROM users),
+		 (SELECT COUNT(*) FROM files WHERE is_folder=false),
+		 (SELECT COUNT(*) FROM files WHERE is_folder=true),
+		 (SELECT COUNT(*) FROM shares),
+		 (SELECT COUNT(*) FROM links),
+		 COALESCE((SELECT SUM(size) FROM files WHERE is_folder=false),0)`).
+		Scan(&st.Users, &st.Files, &st.Folders, &st.Shares, &st.Links, &st.TotalBytes)
+	return st, err
+}

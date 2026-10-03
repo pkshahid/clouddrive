@@ -1,0 +1,6 @@
+.git
+data/
+clouddrive
+*.log
+.dockerignore
+Dockerfile

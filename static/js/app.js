@@ -1,0 +1,1179 @@
+/* ================= CloudDrive SPA ================= */
+'use strict';
+
+const $ = (sel, el = document) => el.querySelector(sel);
+const $$ = (sel, el = document) => [...el.querySelectorAll(sel)];
+
+const state = {
+  user: null,
+  section: 'drive',
+  folderId: null,        // null = root
+  breadcrumb: [],
+  folderPerm: 'owner',
+  view: localStorage.getItem('cd_view') || 'grid',
+  items: [],
+  selected: null,
+  browseUser: null,      // admin: browsing another user's files
+};
+
+/* ---------------- helpers ---------------- */
+function esc(s) {
+  return String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+function fmtSize(n) {
+  if (!n) return '—';
+  const u = ['B', 'KB', 'MB', 'GB', 'TB'];
+  let i = 0; while (n >= 1024 && i < u.length - 1) { n /= 1024; i++; }
+  return (i === 0 ? n : n.toFixed(1)) + ' ' + u[i];
+}
+function fmtDate(s) {
+  if (!s) return '—';
+  const d = new Date(s.replace(' ', 'T') + (s.includes('T') ? '' : 'Z'));
+  if (isNaN(d)) return s;
+  return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
+}
+async function api(path, opts = {}) {
+  const res = await fetch(path, {
+    headers: opts.body && !(opts.body instanceof FormData) ? { 'Content-Type': 'application/json' } : undefined,
+    credentials: 'same-origin',
+    ...opts,
+  });
+  let data = null;
+  try { data = await res.json(); } catch (e) { /* non-json */ }
+  if (!res.ok) {
+    if (res.status === 401 && !path.includes('/login')) showLogin();
+    throw new Error((data && data.error) || `Request failed (${res.status})`);
+  }
+  return data;
+}
+function toast(msg, isErr) {
+  const el = document.createElement('div');
+  el.className = 'toast' + (isErr ? ' error' : '');
+  el.textContent = msg;
+  $('#toast-root').appendChild(el);
+  setTimeout(() => el.remove(), 3200);
+}
+
+/* ---------------- icons ---------------- */
+const ICONS = {
+  folder: `<svg viewBox="0 0 24 24"><path fill="#ffa940" d="M10 4H4a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-8l-2-2z"/></svg>`,
+  image: `<svg viewBox="0 0 24 24"><path fill="#5b8def" d="M21 19V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2zM8.5 11l2.5 3.01L14.5 10l4.5 6H5l3.5-5z"/></svg>`,
+  video: `<svg viewBox="0 0 24 24"><path fill="#9b59d0" d="M17 10.5V7a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-3.5l4 4v-11l-4 4z"/></svg>`,
+  audio: `<svg viewBox="0 0 24 24"><path fill="#e5646e" d="M12 3v9.28A4.39 4.39 0 0 0 9 12a4.5 4.5 0 1 0 4.5 4.5V7h4V3h-5.5z" transform="scale(0.95)"/></svg>`,
+  pdf: `<svg viewBox="0 0 24 24"><path fill="#e5484d" d="M20 2H8a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V4a2 2 0 0 0-2-2zm-8.5 7.5a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3zm5.5 6H9v-1.5c0-1.33 2.67-2 4-2s4 .67 4 2V15.5zM18 9h-3V7h3v2zm0-3h-3V5h3v1z" opacity="0"/><path fill="#e5484d" d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8l-6-6zm-1 7V3.5L18.5 9H13z"/></svg>`,
+  doc: `<svg viewBox="0 0 24 24"><path fill="#4f7cff" d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8l-6-6zm2 16H8v-2h8v2zm0-4H8v-2h8v2zm-3-5V3.5L18.5 9H13z"/></svg>`,
+  sheet: `<svg viewBox="0 0 24 24"><path fill="#22a06b" d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8l-6-6zm-1 7V3.5L18.5 9H13zm-4 3h6v2h-6v-2zm0 4h6v2h-6v-2z"/></svg>`,
+  zip: `<svg viewBox="0 0 24 24"><path fill="#8a94a6" d="M20 6h-8l-2-2H4a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2zm-4 10h-2v-2h2v2zm0-4h-2v-2h2v2zm-4 0h-2v2h2v-2zm2-4h-2V6h2v2zm-2 0h-2v2h2V8z"/></svg>`,
+  code: `<svg viewBox="0 0 24 24"><path fill="#5b8def" d="M9.4 16.6L4.8 12l4.6-4.6L8 6l-6 6 6 6 1.4-1.4zm5.2 0l4.6-4.6-4.6-4.6L16 6l6 6-6 6-1.4-1.4z"/></svg>`,
+  file: `<svg viewBox="0 0 24 24"><path fill="#8a94a6" d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8l-6-6zm-1 7V3.5L18.5 9H13z"/></svg>`,
+  share: `<svg viewBox="0 0 24 24"><path fill="currentColor" d="M18 16.08c-.76 0-1.44.3-1.96.77L8.91 12.7c.05-.23.09-.46.09-.7s-.04-.47-.09-.7l7.05-4.11A2.99 2.99 0 1 0 15 5c0 .24.04.47.09.7L8.04 9.81a3 3 0 1 0 0 4.38l7.13 4.16c-.05.21-.08.43-.08.65a2.92 2.92 0 1 0 2.91-2.92z"/></svg>`,
+  link: `<svg viewBox="0 0 24 24"><path fill="currentColor" d="M3.9 12a3.1 3.1 0 0 1 3.1-3.1h4V7H7a5 5 0 0 0 0 10h4v-1.9H7A3.1 3.1 0 0 1 3.9 12zM8 13h8v-2H8v2zm9-6h-4v1.9h4a3.1 3.1 0 0 1 0 6.2h-4V17h4a5 5 0 0 0 0-10z"/></svg>`,
+  download: `<svg viewBox="0 0 24 24"><path fill="currentColor" d="M19 9h-4V3H9v6H5l7 7 7-7zM5 18v2h14v-2H5z"/></svg>`,
+  rename: `<svg viewBox="0 0 24 24"><path fill="currentColor" d="M3 17.25V21h3.75L17.8 9.94l-3.75-3.75L3 17.25zM20.7 7.04a1 1 0 0 0 0-1.41l-2.34-2.34a1 1 0 0 0-1.41 0l-1.83 1.83 3.75 3.75 1.83-1.83z"/></svg>`,
+  move: `<svg viewBox="0 0 24 24"><path fill="currentColor" d="M20 6h-8l-2-2H4a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2zm0 12H4V8h16v10zM12 9l-4 4h3v4h2v-4h3l-4-4z" opacity=".9"/></svg>`,
+  trash: `<svg viewBox="0 0 24 24"><path fill="currentColor" d="M6 19a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z"/></svg>`,
+  info: `<svg viewBox="0 0 24 24"><path fill="currentColor" d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm1 15h-2v-6h2v6zm0-8h-2V7h2v2z"/></svg>`,
+  eye: `<svg viewBox="0 0 24 24"><path fill="currentColor" d="M12 4.5C7 4.5 2.7 7.6 1 12c1.7 4.4 6 7.5 11 7.5s9.3-3.1 11-7.5c-1.7-4.4-6-7.5-11-7.5zm0 12.5a5 5 0 1 1 0-10 5 5 0 0 1 0 10zm0-8a3 3 0 1 0 0 6 3 3 0 0 0 0-6z"/></svg>`,
+  copy: `<svg viewBox="0 0 24 24"><path fill="currentColor" d="M16 1H4a2 2 0 0 0-2 2v14h2V3h12V1zm3 4H8a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2zm0 16H8V7h11v14z"/></svg>`,
+  users: `<svg viewBox="0 0 24 24"><path fill="currentColor" d="M16 11c1.66 0 3-1.34 3-3s-1.34-3-3-3-3 1.34-3 3 1.34 3 3 3zm-8 0c1.66 0 3-1.34 3-3S9.66 5 8 5 5 6.34 5 8s1.34 3 3 3zm0 2c-2.33 0-7 1.17-7 3.5V19h14v-2.5C15 14.17 10.33 13 8 13zm8 0c-.29 0-.62.02-.97.05 1.16.84 1.97 1.97 1.97 3.45V19h6v-2.5c0-2.33-4.67-3.5-7-3.5z"/></svg>`,
+  play: `<svg viewBox="0 0 24 24"><path fill="currentColor" d="M8 5v14l11-7z"/></svg>`,
+  x: `<svg viewBox="0 0 24 24"><path fill="currentColor" d="M19 6.41L17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>`,
+  chevL: `<svg viewBox="0 0 24 24"><path fill="currentColor" d="M15.41 7.41L14 6l-6 6 6 6 1.41-1.41L10.83 12z"/></svg>`,
+  chevR: `<svg viewBox="0 0 24 24"><path fill="currentColor" d="M10 6L8.59 7.41 13.17 12l-4.58 4.59L10 18l6-6z"/></svg>`,
+  dots: `<svg viewBox="0 0 24 24"><path fill="currentColor" d="M12 8a2 2 0 1 0 0-4 2 2 0 0 0 0 4zm0 2a2 2 0 1 0 0 4 2 2 0 0 0 0-4zm0 6a2 2 0 1 0 0 4 2 2 0 0 0 0-4z"/></svg>`,
+  cloud: `<svg viewBox="0 0 24 24"><path fill="currentColor" d="M19.35 10.04A7.49 7.49 0 0 0 12 4C9.11 4 6.6 5.64 5.35 8.04A5.994 5.994 0 0 0 0 14c0 3.31 2.69 6 6 6h13c2.76 0 5-2.24 5-5 0-2.64-2.05-4.78-4.65-4.96z"/></svg>`,
+};
+
+function fileIcon(f) {
+  if (f.is_folder) return ICONS.folder;
+  const m = f.mime_type || '';
+  if (m.startsWith('image/')) return ICONS.image;
+  if (m.startsWith('video/')) return ICONS.video;
+  if (m.startsWith('audio/')) return ICONS.audio;
+  if (m === 'application/pdf') return ICONS.pdf;
+  if (/zip|tar|gzip|7z|rar/.test(m)) return ICONS.zip;
+  if (/word|officedocument.wordprocessingml|rtf/.test(m)) return ICONS.doc;
+  if (/sheet|excel|csv/.test(m)) return ICONS.sheet;
+  if (/javascript|json|xml|html|css|python|java|go|text\/x/.test(m)) return ICONS.code;
+  return ICONS.file;
+}
+
+/* ---------------- modal ---------------- */
+function openModal(html, opts = {}) {
+  const root = $('#modal-root');
+  const bd = document.createElement('div');
+  bd.className = 'modal-backdrop';
+  bd.innerHTML = `<div class="modal" style="${opts.width ? 'width:' + opts.width + 'px' : ''}">${html}</div>`;
+  root.appendChild(bd);
+  bd.addEventListener('mousedown', e => { if (e.target === bd && !opts.persist) closeModal(bd); });
+  const close = () => closeModal(bd);
+  $$('.modal-x', bd).forEach(b => b.addEventListener('click', close));
+  bd.close = close;
+  return bd;
+}
+function closeModal(bd) { (bd || $('.modal-backdrop'))?.remove(); }
+function modalHead(title) {
+  return `<div class="modal-head"><h2>${esc(title)}</h2>
+    <button class="icon-btn modal-x">${ICONS.x}</button></div>`;
+}
+function confirmModal(title, msg, onYes, danger = true) {
+  const bd = openModal(`${modalHead(title)}
+    <div class="modal-body"><p style="color:var(--muted)">${esc(msg)}</p></div>
+    <div class="modal-foot">
+      <button class="btn modal-x">Cancel</button>
+      <button class="btn ${danger ? 'btn-danger' : 'btn-primary'}" id="cf-yes">Confirm</button>
+    </div>`);
+  $('#cf-yes', bd).onclick = async () => { await onYes(); bd.close(); };
+}
+function promptModal(title, label, initial, onOk) {
+  const bd = openModal(`${modalHead(title)}
+    <div class="modal-body"><label>${esc(label)}<input id="pm-val" type="text" value="${esc(initial || '')}"></label></div>
+    <div class="modal-foot">
+      <button class="btn modal-x">Cancel</button>
+      <button class="btn btn-primary" id="pm-ok">Save</button>
+    </div>`);
+  const inp = $('#pm-val', bd);
+  inp.focus(); inp.select();
+  const ok = async () => { const v = inp.value.trim(); if (!v) return; await onOk(v); bd.close(); };
+  $('#pm-ok', bd).onclick = ok;
+  inp.onkeydown = e => { if (e.key === 'Enter') ok(); };
+}
+
+/* ---------------- context menu ---------------- */
+let ctxEl = null;
+function closeCtx() { ctxEl?.remove(); ctxEl = null; }
+document.addEventListener('click', closeCtx);
+document.addEventListener('scroll', closeCtx, true);
+function ctxMenu(x, y, entries) {
+  closeCtx();
+  ctxEl = document.createElement('div');
+  ctxEl.className = 'ctx-menu';
+  ctxEl.innerHTML = entries.map((e, i) =>
+    e === '-' ? '<div class="ctx-sep"></div>'
+      : `<button data-i="${i}" class="${e.danger ? 'danger' : ''}">${e.icon || ''}${esc(e.label)}</button>`).join('');
+  $('#ctx-root').appendChild(ctxEl);
+  const r = ctxEl.getBoundingClientRect();
+  ctxEl.style.left = Math.min(x, innerWidth - r.width - 8) + 'px';
+  ctxEl.style.top = Math.min(y, innerHeight - r.height - 8) + 'px';
+  $$('button', ctxEl).forEach(b => b.onclick = ev => {
+    ev.stopPropagation();
+    const e = entries[+b.dataset.i];
+    closeCtx();
+    e.fn && e.fn();
+  });
+  ctxEl.addEventListener('click', e => e.stopPropagation());
+}
+
+/* ---------------- auth ---------------- */
+function showLogin() {
+  $('#app').classList.add('hidden');
+  $('#login-view').classList.remove('hidden');
+}
+function showApp() {
+  $('#login-view').classList.add('hidden');
+  $('#app').classList.remove('hidden');
+  const u = state.user;
+  $('#user-name').textContent = u.display_name;
+  $('#user-role').textContent = u.role === 'admin' ? 'Administrator' : 'Member';
+  $('#user-avatar').textContent = (u.display_name || u.username)[0];
+  $('#admin-nav').classList.toggle('hidden', u.role !== 'admin');
+  navigate('drive');
+}
+$('#login-form').addEventListener('submit', async e => {
+  e.preventDefault();
+  const errEl = $('#login-error');
+  errEl.classList.add('hidden');
+  try {
+    const d = await api('/api/login', {
+      method: 'POST',
+      body: JSON.stringify({ username: $('#login-username').value.trim(), password: $('#login-password').value }),
+    });
+    state.user = d.user;
+    $('#login-password').value = '';
+    showApp();
+  } catch (err) {
+    errEl.textContent = err.message;
+    errEl.classList.remove('hidden');
+  }
+});
+$('#btn-logout').onclick = async () => {
+  await api('/api/logout', { method: 'POST' });
+  state.user = null;
+  showLogin();
+};
+
+/* ---------------- navigation ---------------- */
+const TITLES = {
+  drive: 'My Drive', shared: 'Shared with me', spaces: 'Shared Spaces', gallery: 'Gallery',
+  links: 'My Links', 'admin-overview': 'Overview', 'admin-users': 'Users',
+  'admin-storage': 'Storage',
+};
+function navigate(section, folderId = null) {
+  state.section = section;
+  state.selected = null;
+  state.browseUser = null;
+  $$('.nav-item').forEach(n => n.classList.toggle('active', n.dataset.nav === section));
+  const writable = section === 'drive';
+  $('#toolbar').style.display = writable ? 'flex' : 'none';
+  $('#search-box').style.display = writable ? 'flex' : 'none';
+  $('#view-toggle').style.display = ['drive', 'shared'].includes(section) ? 'flex' : 'none';
+  if (section === 'drive') loadFolder(folderId);
+  else if (section === 'shared') renderShared();
+  else if (section === 'spaces') renderSpaces();
+  else if (section === 'gallery') renderGallery();
+  else if (section === 'links') renderMyLinks();
+  else if (section === 'admin-overview') renderAdminOverview();
+  else if (section === 'admin-users') renderAdminUsers();
+  else if (section === 'admin-storage') renderAdminStorage();
+  renderBreadcrumb();
+}
+$$('.nav-item').forEach(n => n.onclick = () => navigate(n.dataset.nav));
+$('#btn-new').onclick = e => {
+  e.stopPropagation();
+  const r = e.currentTarget.getBoundingClientRect();
+  ctxMenu(r.left, r.bottom + 6, [
+    { label: 'Upload files', icon: ICONS.download, fn: () => $('#file-input').click() },
+    { label: 'New folder', icon: ICONS.folder, fn: () => newFolderDialog() },
+    { label: 'New shared space', icon: ICONS.cloud, fn: () => newSpaceDialog() },
+  ]);
+};
+
+/* ---------------- drive ---------------- */
+function filesBase() {
+  return state.browseUser ? `/api/admin/users/${state.browseUser.id}/files` : '/api/files';
+}
+
+// admin: browse & manage another user's drive contents
+function browseUserFiles(u) {
+  state.browseUser = u;
+  state.section = 'drive';
+  $$('.nav-item').forEach(n => n.classList.remove('active'));
+  $('#toolbar').style.display = 'flex';
+  $('#search-box').style.display = 'flex';
+  $('#view-toggle').style.display = 'flex';
+  loadFolder(null);
+}
+
+async function loadFolder(folderId) {
+  state.folderId = folderId;
+  const c = $('#content');
+  c.innerHTML = '<div class="empty-state">Loading…</div>';
+  try {
+    const d = await api(filesBase() + (folderId ? `?parent=${folderId}` : ''));
+    state.items = d.items || [];
+    state.breadcrumb = d.breadcrumb || [];
+    state.folderPerm = d.permission || 'owner';
+    renderBreadcrumb();
+    renderItems();
+    let hint = state.folderPerm === 'editor' ? 'Shared folder — you can edit'
+      : state.folderPerm === 'viewer' ? 'Shared folder — view only' : '';
+    if (state.browseUser) {
+      $('#toolbar-hint').innerHTML =
+        `Managing <b>@${esc(state.browseUser.username)}</b>'s files · ` +
+        `<a href="#" id="tb-back" style="color:var(--accent-dark)">← Back to users</a>`;
+      $('#tb-back').onclick = e => { e.preventDefault(); navigate('admin-users'); };
+    } else {
+      $('#toolbar-hint').textContent = hint;
+    }
+    $('#btn-upload').disabled = !['owner', 'editor'].includes(state.folderPerm);
+    $('#btn-folder').disabled = !['owner', 'editor'].includes(state.folderPerm);
+  } catch (err) {
+    c.innerHTML = `<div class="empty-state"><h3>${esc(err.message)}</h3></div>`;
+  }
+}
+
+function renderBreadcrumb() {
+  const bc = $('#breadcrumbs');
+  if (state.section !== 'drive') {
+    bc.innerHTML = `<span class="crumb current">${esc(TITLES[state.section])}</span>`;
+    return;
+  }
+  const rootLabel = state.browseUser ? `@${state.browseUser.username}'s Drive` : 'My Drive';
+  let html = `<span class="crumb ${state.breadcrumb.length ? '' : 'current'}" data-id="">${esc(rootLabel)}</span>`;
+  state.breadcrumb.forEach((b, i) => {
+    html += `<span class="sep">›</span><span class="crumb ${i === state.breadcrumb.length - 1 ? 'current' : ''}" data-id="${b.id}">${esc(b.name)}</span>`;
+  });
+  bc.innerHTML = html;
+  $$('.crumb', bc).forEach(el => el.onclick = () => {
+    if (el.classList.contains('current')) return;
+    loadFolder(el.dataset.id ? +el.dataset.id : null);
+  });
+}
+
+function badges(f) {
+  let b = '';
+  if (f.shared_count > 0) b += `<span class="badge">${ICONS.share} ${f.shared_count}</span>`;
+  if (f.link_count > 0) b += `<span class="badge link">${ICONS.link} ${f.link_count}</span>`;
+  if (f.permission && f.permission !== 'owner') b += `<span class="pill ${f.permission}">${f.permission}</span>`;
+  return b;
+}
+
+function renderItems() {
+  const c = $('#content');
+  const items = state.items;
+  if (!items.length) {
+    c.innerHTML = `<div class="empty-state">${ICONS.cloud}
+      <h3>This folder is empty</h3><p>Upload files or create a folder to get started</p></div>`;
+    return;
+  }
+  if (state.view === 'grid') {
+    c.innerHTML = `<div class="file-grid">${items.map(f => {
+      const m = f.mime_type || '';
+      const thumb = m.startsWith('image/')
+        ? `<img loading="lazy" src="/api/files/${f.id}/download?inline=1" alt="">`
+        : m.startsWith('video/')
+          ? `<video class="thumb-vid" src="/api/files/${f.id}/download?inline=1#t=0.5" muted preload="metadata"></video><div class="thumb-play">${ICONS.play}</div>`
+          : fileIcon(f);
+      return `<div class="file-card" data-id="${f.id}">
+        <div class="file-thumb">${thumb}</div>
+        <div class="file-name" title="${esc(f.name)}">${esc(f.name)}</div>
+        <div class="file-meta">${f.is_folder ? 'Folder' : fmtSize(f.size)} ${badges(f)}</div>
+        <div class="card-actions"><button class="icon-btn act-dots">${ICONS.dots}</button></div>
+      </div>`;
+    }).join('')}</div>`;
+  } else {
+    c.innerHTML = `<div class="file-table">
+      <div class="file-row head"><span></span><span>Name</span><span>Size</span><span>Modified</span><span>Sharing</span><span></span></div>
+      ${items.map(f => `<div class="file-row" data-id="${f.id}">
+        <span class="ficon">${fileIcon(f)}</span>
+        <span class="fname">${esc(f.name)}</span>
+        <span class="fcell">${f.is_folder ? '—' : fmtSize(f.size)}</span>
+        <span class="fcell">${fmtDate(f.updated_at)}</span>
+        <span class="fcell">${badges(f)}</span>
+        <button class="icon-btn act-dots">${ICONS.dots}</button>
+      </div>`).join('')}</div>`;
+  }
+  $$('.file-card, .file-row:not(.head)', c).forEach(el => {
+    const f = items.find(x => x.id === +el.dataset.id);
+    if (!f) return;
+    el.ondblclick = () => openItem(f);
+    el.onclick = e => {
+      if (e.target.closest('.act-dots')) return;
+      $$('.file-card.selected').forEach(x => x.classList.remove('selected'));
+      el.classList.add('selected');
+      state.selected = f;
+    };
+    el.oncontextmenu = e => { e.preventDefault(); fileCtxMenu(e.clientX, e.clientY, f); };
+    const dots = $('.act-dots', el);
+    if (dots) dots.onclick = e => {
+      e.stopPropagation();
+      const r = dots.getBoundingClientRect();
+      fileCtxMenu(r.left, r.bottom + 4, f);
+    };
+  });
+}
+
+function openItem(f) {
+  if (f.is_folder) { loadFolder(f.id); return; }
+  previewFile(f);
+}
+
+function fileCtxMenu(x, y, f) {
+  const canWrite = f.permission === 'owner' || f.permission === 'editor' || state.folderPerm === 'editor';
+  const isOwner = f.permission === 'owner' || state.user.role === 'admin' || f.owner_id === state.user.id;
+  const entries = [];
+  if (f.is_folder) entries.push({ label: 'Open', icon: ICONS.folder, fn: () => loadFolder(f.id) });
+  else {
+    const kind = typeof cdFileKind === 'function' ? cdFileKind(f) : '';
+    const playLabel = kind === 'video' || kind === 'audio' ? 'Play' : 'Preview';
+    entries.push({ label: playLabel, icon: kind === 'video' || kind === 'audio' ? ICONS.play : ICONS.eye, fn: () => previewFile(f) });
+    entries.push({ label: 'Download', icon: ICONS.download, fn: () => downloadFile(f) });
+  }
+  entries.push('-');
+  if (isOwner) entries.push({ label: 'Share', icon: ICONS.share, fn: () => shareDialog(f) });
+  if (canWrite) {
+    entries.push({ label: 'Rename', icon: ICONS.rename, fn: () => renameDialog(f) });
+    if (isOwner) entries.push({ label: 'Move to…', icon: ICONS.move, fn: () => moveDialog(f) });
+    entries.push('-');
+    entries.push({ label: 'Delete', icon: ICONS.trash, danger: true, fn: () => deleteItem(f) });
+  }
+  entries.push({ label: 'Details', icon: ICONS.info, fn: () => infoDialog(f) });
+  ctxMenu(x, y, entries);
+}
+
+async function downloadFile(f) {
+  const a = document.createElement('a');
+  a.href = `/api/files/${f.id}/download`;
+  a.download = f.name;
+  a.click();
+}
+
+async function renameDialog(f, after) {
+  promptModal('Rename', 'New name', f.name, async v => {
+    await api(`/api/files/${f.id}`, { method: 'PATCH', body: JSON.stringify({ name: v }) });
+    toast('Renamed');
+    (after || (() => loadFolder(state.folderId)))();
+  });
+}
+
+function deleteItem(f, after) {
+  confirmModal('Delete', `Delete "${f.name}"${f.is_folder ? ' and all its contents' : ''}? This cannot be undone.`, async () => {
+    await api(`/api/files/${f.id}`, { method: 'DELETE' });
+    toast('Deleted');
+    (after || (() => loadFolder(state.folderId)))();
+  });
+}
+
+function infoDialog(f) {
+  openModal(`${modalHead('Details')}
+    <div class="modal-body">
+      <div style="display:grid;grid-template-columns:110px 1fr;gap:8px 14px;font-size:13.5px">
+        <span style="color:var(--muted)">Name</span><span>${esc(f.name)}</span>
+        <span style="color:var(--muted)">Type</span><span>${f.is_folder ? 'Folder' : esc(f.mime_type || 'file')}</span>
+        ${f.is_folder ? '' : `<span style="color:var(--muted)">Size</span><span>${fmtSize(f.size)}</span>`}
+        <span style="color:var(--muted)">Owner</span><span>${esc(f.owner_name || state.user.username)}</span>
+        <span style="color:var(--muted)">Access</span><span style="text-transform:capitalize">${esc(f.permission || 'owner')}</span>
+        <span style="color:var(--muted)">Created</span><span>${fmtDate(f.created_at)}</span>
+        <span style="color:var(--muted)">Modified</span><span>${fmtDate(f.updated_at)}</span>
+      </div>
+    </div>`);
+}
+
+/* ---------------- preview / lightbox ---------------- */
+let lbItems = null, lbIndex = 0;
+function openLightbox(items, idx) {
+  lbItems = items; lbIndex = idx;
+  renderLb();
+}
+async function renderLb() {
+  const root = $('#lightbox-root');
+  root.innerHTML = '';
+  const f = lbItems[lbIndex];
+  const lb = document.createElement('div');
+  lb.className = 'lightbox';
+  const src = f.publicSrc || `/api/files/${f.id}/download?inline=1`;
+  const dl = f.publicDl || `/api/files/${f.id}/download`;
+  const media = document.createElement('div');
+  media.className = 'lb-media';
+  lb.appendChild(media);
+  lb.insertAdjacentHTML('beforeend', `
+    <button class="lb-btn lb-close">${ICONS.x}</button>
+    <a class="lb-btn lb-dl" href="${dl}" title="Download">${ICONS.download}</a>
+    ${lbItems.length > 1 ? `<button class="lb-btn lb-prev">${ICONS.chevL}</button><button class="lb-btn lb-next">${ICONS.chevR}</button>` : ''}
+    <div class="lb-caption">${esc(f.name)} &nbsp;·&nbsp; ${lbIndex + 1} / ${lbItems.length}</div>`);
+  root.appendChild(lb);
+  $('.lb-close', lb).onclick = closeLb;
+  const prev = $('.lb-prev', lb), next = $('.lb-next', lb);
+  if (prev) prev.onclick = e => { e.stopPropagation(); lbIndex = (lbIndex - 1 + lbItems.length) % lbItems.length; renderLb(); };
+  if (next) next.onclick = e => { e.stopPropagation(); lbIndex = (lbIndex + 1) % lbItems.length; renderLb(); };
+  lb.onclick = e => { if (e.target === lb) closeLb(); };
+  try {
+    await cdPreviewInto(media, f, src, dl);
+  } catch (err) {
+    media.innerHTML = `<div class="pv-doc pv-none"><p>Preview failed: ${esc(err.message)}</p></div>`;
+  }
+}
+function closeLb() { $('#lightbox-root').innerHTML = ''; lbItems = null; }
+document.addEventListener('keydown', e => {
+  if (!lbItems) return;
+  if (e.key === 'Escape') closeLb();
+  if (e.key === 'ArrowLeft') { lbIndex = (lbIndex - 1 + lbItems.length) % lbItems.length; renderLb(); }
+  if (e.key === 'ArrowRight') { lbIndex = (lbIndex + 1) % lbItems.length; renderLb(); }
+});
+
+function previewFile(f) {
+  openLightbox([f], 0);
+}
+
+/* ---------------- share dialog ---------------- */
+async function shareDialog(f) {
+  const bd = openModal(`${modalHead('Share "' + f.name + '"')}
+    <div class="modal-body">
+      <div class="tabs">
+        <button class="active" data-tab="people">People</button>
+        <button data-tab="links">Link sharing</button>
+      </div>
+      <div id="tab-people">
+        <div class="share-add">
+          <input id="sh-user" placeholder="Username" list="user-list">
+          <select id="sh-perm"><option value="viewer">Viewer</option><option value="editor">Editor</option></select>
+          <button class="btn btn-primary" id="sh-add">Share</button>
+        </div>
+        <datalist id="user-list"></datalist>
+        <div id="share-list"></div>
+      </div>
+      <div id="tab-links" class="hidden">
+        <div class="share-add">
+          <select id="lk-perm"><option value="viewer">Anyone with link · Viewer</option><option value="editor">Anyone with link · Editor</option></select>
+          <select id="lk-exp">
+            <option value="0">Never expires</option><option value="24">24 hours</option>
+            <option value="168">7 days</option><option value="720">30 days</option>
+          </select>
+          <button class="btn btn-primary" id="lk-add">Create</button>
+        </div>
+        <div id="link-list"></div>
+      </div>
+    </div>`, { width: 540 });
+
+  $$('.tabs button', bd).forEach(b => b.onclick = () => {
+    $$('.tabs button', bd).forEach(x => x.classList.remove('active'));
+    b.classList.add('active');
+    $('#tab-people', bd).classList.toggle('hidden', b.dataset.tab !== 'people');
+    $('#tab-links', bd).classList.toggle('hidden', b.dataset.tab !== 'links');
+  });
+
+  // user suggestions (admin sees all; regular users type exact names)
+  if (state.user.role === 'admin') {
+    const d = await api('/api/admin/users').catch(() => ({ items: [] }));
+    $('#user-list', bd).innerHTML = (d.items || []).map(u => `<option value="${esc(u.username)}">`).join('');
+  }
+
+  async function refreshShares() {
+    const d = await api(`/api/files/${f.id}/shares`);
+    const list = $('#share-list', bd);
+    if (!d.items?.length) {
+      list.innerHTML = '<p style="color:var(--muted);font-size:13px">Not shared with anyone yet.</p>';
+      return;
+    }
+    list.innerHTML = d.items.map(sh => `
+      <div class="share-row" data-id="${sh.id}">
+        <div class="avatar">${esc((sh.grantee_name || sh.grantee_username)[0].toUpperCase())}</div>
+        <div class="smeta"><div class="sname">${esc(sh.grantee_name)}</div><div class="ssub">@${esc(sh.grantee_username)}</div></div>
+        <select class="sh-perm">
+          <option value="viewer" ${sh.permission === 'viewer' ? 'selected' : ''}>Viewer</option>
+          <option value="editor" ${sh.permission === 'editor' ? 'selected' : ''}>Editor</option>
+        </select>
+        <button class="icon-btn sh-del" title="Remove">${ICONS.x}</button>
+      </div>`).join('');
+    $$('.share-row', list).forEach(row => {
+      const id = +row.dataset.id;
+      $('.sh-perm', row).onchange = async e => {
+        await api(`/api/shares/${id}`, { method: 'PATCH', body: JSON.stringify({ permission: e.target.value }) });
+        toast('Permission updated');
+      };
+      $('.sh-del', row).onclick = async () => {
+        await api(`/api/shares/${id}`, { method: 'DELETE' });
+        toast('Access removed');
+        refreshShares();
+      };
+    });
+  }
+
+  async function refreshLinks() {
+    const d = await api(`/api/files/${f.id}/links`);
+    const list = $('#link-list', bd);
+    if (!d.items?.length) {
+      list.innerHTML = '<p style="color:var(--muted);font-size:13px">No share links yet.</p>';
+      return;
+    }
+    list.innerHTML = d.items.map(l => {
+      const url = `${location.origin}/s/${l.token}`;
+      return `<div class="link-row" data-id="${l.id}">
+        <span class="pill ${l.permission}">${l.permission}</span>
+        <span class="lurl">${esc(url)}</span>
+        ${l.expires_at ? `<span class="ssub" title="Expires">${fmtDate(l.expires_at)}</span>` : ''}
+        <button class="icon-btn lk-copy" title="Copy link" data-url="${esc(url)}">${ICONS.copy}</button>
+        <button class="icon-btn lk-del" title="Delete">${ICONS.trash}</button>
+      </div>`;
+    }).join('');
+    $$('.lk-copy', list).forEach(b => b.onclick = () => {
+      navigator.clipboard.writeText(b.dataset.url).then(() => toast('Link copied'));
+    });
+    $$('.link-row', list).forEach(row => {
+      $('.lk-del', row).onclick = async () => {
+        await api(`/api/links/${row.dataset.id}`, { method: 'DELETE' });
+        toast('Link deleted');
+        refreshLinks();
+      };
+    });
+  }
+
+  $('#sh-add', bd).onclick = async () => {
+    const username = $('#sh-user', bd).value.trim();
+    if (!username) return;
+    try {
+      await api(`/api/files/${f.id}/shares`, {
+        method: 'POST',
+        body: JSON.stringify({ username, permission: $('#sh-perm', bd).value }),
+      });
+      $('#sh-user', bd).value = '';
+      toast(`Shared with ${username}`);
+      refreshShares();
+    } catch (err) { toast(err.message, true); }
+  };
+  $('#lk-add', bd).onclick = async () => {
+    try {
+      const d = await api(`/api/files/${f.id}/links`, {
+        method: 'POST',
+        body: JSON.stringify({ permission: $('#lk-perm', bd).value, expires_hours: +$('#lk-exp', bd).value }),
+      });
+      const url = `${location.origin}/s/${d.link.token}`;
+      navigator.clipboard.writeText(url).catch(() => {});
+      toast('Link created & copied');
+      refreshLinks();
+    } catch (err) { toast(err.message, true); }
+  };
+  refreshShares();
+  refreshLinks();
+}
+
+/* ---------------- move dialog ---------------- */
+async function moveDialog(f) {
+  let cur = null; // folder id being browsed
+  const bd = openModal(`${modalHead('Move "' + f.name + '"')}
+    <div class="modal-body">
+      <div class="breadcrumbs" id="mv-crumbs" style="margin-bottom:12px"></div>
+      <div id="mv-list" style="max-height:300px;overflow-y:auto"></div>
+    </div>
+    <div class="modal-foot">
+      <button class="btn modal-x">Cancel</button>
+      <button class="btn btn-primary" id="mv-ok">Move here</button>
+    </div>`, { width: 440 });
+
+  async function browse(folderId) {
+    cur = folderId;
+    const d = await api(filesBase() + (folderId ? `?parent=${folderId}` : ''));
+    const folders = (d.items || []).filter(x => x.is_folder && x.id !== f.id);
+    const crumbs = $('#mv-crumbs', bd);
+    const mvRoot = state.browseUser ? `@${state.browseUser.username}'s Drive` : 'My Drive';
+    crumbs.innerHTML = `<span class="crumb ${!d.breadcrumb?.length ? 'current' : ''}" data-id="">${esc(mvRoot)}</span>` +
+      (d.breadcrumb || []).map((b, i) =>
+        `<span class="sep">›</span><span class="crumb ${i === d.breadcrumb.length - 1 ? 'current' : ''}" data-id="${b.id}">${esc(b.name)}</span>`).join('');
+    $$('.crumb', crumbs).forEach(el => el.onclick = () => browse(el.dataset.id ? +el.dataset.id : null));
+    const list = $('#mv-list', bd);
+    list.innerHTML = folders.length
+      ? folders.map(x => `<div class="share-row" style="cursor:pointer" data-id="${x.id}">
+          <span class="ficon">${ICONS.folder}</span><span class="sname" style="flex:1">${esc(x.name)}</span>${ICONS.chevR}</div>`).join('')
+      : '<p style="color:var(--muted);font-size:13px;padding:8px 0">No subfolders here.</p>';
+    $$('.share-row[data-id]', list).forEach(row => row.onclick = () => browse(+row.dataset.id));
+  }
+  $('#mv-ok', bd).onclick = async () => {
+    try {
+      await api(`/api/files/${f.id}`, { method: 'PATCH', body: JSON.stringify({ move: true, parent_id: cur }) });
+      toast('Moved');
+      bd.close();
+      loadFolder(state.folderId);
+    } catch (err) { toast(err.message, true); }
+  };
+  browse(null);
+}
+
+/* ---------------- upload ---------------- */
+function uploadFiles(fileList) {
+  const files = [...fileList];
+  if (!files.length) return;
+  const bar = document.createElement('div');
+  bar.className = 'upload-bar';
+  bar.innerHTML = `<div class="up-title">Uploading ${files.length} file${files.length > 1 ? 's' : ''}…</div>
+    <div class="progress"><div style="width:0%"></div></div>`;
+  document.body.appendChild(bar);
+  const fd = new FormData();
+  if (state.folderId) fd.append('parent', state.folderId);
+  if (state.browseUser) fd.append('owner', state.browseUser.id);
+  files.forEach(f => fd.append('files', f));
+  const xhr = new XMLHttpRequest();
+  xhr.open('POST', '/api/upload');
+  xhr.upload.onprogress = e => {
+    if (e.lengthComputable) $('.progress > div', bar).style.width = (e.loaded / e.total * 100) + '%';
+  };
+  xhr.onload = () => {
+    bar.remove();
+    if (xhr.status === 200) {
+      toast('Upload complete');
+      loadFolder(state.folderId);
+    } else {
+      try { toast(JSON.parse(xhr.responseText).error || 'Upload failed', true); }
+      catch { toast('Upload failed', true); }
+    }
+  };
+  xhr.onerror = () => { bar.remove(); toast('Upload failed', true); };
+  xhr.send(fd);
+}
+$('#btn-upload').onclick = () => $('#file-input').click();
+$('#file-input').onchange = e => { uploadFiles(e.target.files); e.target.value = ''; };
+$('#btn-folder').onclick = () => newFolderDialog();
+
+function newFolderDialog() {
+  promptModal('New folder', 'Folder name', '', async v => {
+    await api('/api/folders', { method: 'POST', body: JSON.stringify({ name: v, parent_id: state.folderId, owner_id: state.browseUser ? state.browseUser.id : null }) });
+    toast('Folder created');
+    loadFolder(state.folderId);
+  });
+}
+
+// drag & drop
+let dragDepth = 0;
+document.addEventListener('dragenter', e => {
+  if (state.section !== 'drive' || !['owner', 'editor'].includes(state.folderPerm)) return;
+  if (![...e.dataTransfer?.types || []].includes('Files')) return;
+  dragDepth++;
+  $('#drop-overlay').classList.remove('hidden');
+});
+document.addEventListener('dragleave', () => {
+  if (--dragDepth <= 0) { dragDepth = 0; $('#drop-overlay').classList.add('hidden'); }
+});
+document.addEventListener('dragover', e => e.preventDefault());
+document.addEventListener('drop', e => {
+  e.preventDefault();
+  dragDepth = 0;
+  $('#drop-overlay').classList.add('hidden');
+  if (state.section === 'drive' && e.dataTransfer?.files?.length) uploadFiles(e.dataTransfer.files);
+});
+
+// search
+let searchTimer = null;
+$('#search-input').addEventListener('input', e => {
+  clearTimeout(searchTimer);
+  const q = e.target.value.trim();
+  searchTimer = setTimeout(async () => {
+    if (!q) { loadFolder(state.folderId); return; }
+    const d = await api(`${filesBase()}?q=${encodeURIComponent(q)}`);
+    state.items = d.items || [];
+    $('#breadcrumbs').innerHTML = `<span class="crumb current">Search: "${esc(q)}"</span>`;
+    renderItems();
+  }, 250);
+});
+
+// view toggle
+$$('#view-toggle button').forEach(b => b.onclick = () => {
+  state.view = b.dataset.view;
+  localStorage.setItem('cd_view', state.view);
+  $$('#view-toggle button').forEach(x => x.classList.toggle('active', x === b));
+  if (state.section === 'drive') renderItems();
+  if (state.section === 'shared') renderShared();
+});
+$$('#view-toggle button').forEach(b => b.classList.toggle('active', b.dataset.view === state.view));
+
+/* ---------------- shared with me ---------------- */
+async function renderShared() {
+  const c = $('#content');
+  c.innerHTML = '<div class="empty-state">Loading…</div>';
+  try {
+    const d = await api('/api/shared');
+    const items = d.items || [];
+    if (!items.length) {
+      c.innerHTML = `<div class="empty-state">${ICONS.users}
+        <h3>Nothing shared with you</h3><p>Files others share with you will appear here</p></div>`;
+      return;
+    }
+    c.innerHTML = `<div class="file-table">
+      <div class="file-row head"><span></span><span>Name</span><span>Shared by</span><span>Permission</span><span>Date</span><span></span></div>
+      ${items.map(sh => `<div class="file-row" data-id="${sh.file_id}" data-folder="${sh.file_is_folder ? 1 : 0}">
+        <span class="ficon">${sh.file_is_folder ? ICONS.folder : fileIcon({ mime_type: sh.file_mime })}</span>
+        <span class="fname">${esc(sh.file_name)}</span>
+        <span class="fcell">@${esc(sh.owner_username)}</span>
+        <span class="fcell"><span class="pill ${sh.permission}">${sh.permission}</span></span>
+        <span class="fcell">${fmtDate(sh.created_at)}</span>
+        <button class="icon-btn act-dots">${ICONS.dots}</button>
+      </div>`).join('')}</div>`;
+    $$('.file-row[data-id]', c).forEach(el => {
+      const sh = items.find(x => x.file_id === +el.dataset.id);
+      el.ondblclick = () => openShared(sh);
+      el.onclick = e => { if (!e.target.closest('.act-dots')) openShared(sh); };
+      const dots = $('.act-dots', el);
+      dots.onclick = e => {
+        e.stopPropagation();
+        const r = dots.getBoundingClientRect();
+        ctxMenu(r.left, r.bottom + 4, [
+          { label: sh.file_is_folder ? 'Open' : 'Preview', icon: ICONS.eye, fn: () => openShared(sh) },
+          ...(sh.file_is_folder ? [] : [{ label: 'Download', icon: ICONS.download, fn: () => downloadFile({ id: sh.file_id, name: sh.file_name }) }]),
+        ]);
+      };
+    });
+  } catch (err) {
+    c.innerHTML = `<div class="empty-state"><h3>${esc(err.message)}</h3></div>`;
+  }
+}
+async function openShared(sh) {
+  if (sh.file_is_folder) {
+    state.browseUser = null;
+    state.section = 'drive';
+    $('#toolbar').style.display = 'flex';
+    $$('.nav-item').forEach(n => n.classList.remove('active'));
+    $('[data-nav="shared"]').classList.add('active');
+    await loadFolder(sh.file_id);
+  } else {
+    previewFile({ id: sh.file_id, name: sh.file_name, mime_type: sh.file_mime });
+  }
+}
+
+/* ---------------- shared spaces ---------------- */
+async function renderSpaces() {
+  const c = $('#content');
+  c.innerHTML = '<div class="empty-state">Loading…</div>';
+  try {
+    const d = await api('/api/spaces');
+    const spaces = d.items || [];
+    c.innerHTML = `<div class="admin-head"><h3>Shared Spaces</h3>
+        <button class="btn btn-primary" id="sp-new">+ New space</button></div>
+      <p class="fcell" style="margin:-10px 0 14px">Spaces are open to every account — anyone can browse, share and upload files.</p>
+      ${spaces.length ? `<div class="file-table">
+        <div class="file-row head"><span></span><span>Name</span><span>Owner</span><span>Access</span><span>Items</span><span>Created</span><span></span></div>
+        ${spaces.map(sp => `<div class="file-row" data-id="${sp.id}">
+          <span class="ficon">${ICONS.cloud}</span>
+          <span class="fname">${esc(sp.name)}</span>
+          <span class="fcell">@${esc(sp.owner_name)}${sp.permission === 'owner' ? ' (you)' : ''}</span>
+          <span class="fcell"><span class="pill ${sp.permission === 'owner' ? 'admin' : sp.permission}">${sp.permission === 'owner' ? 'owner' : sp.permission === 'editor' ? 'everyone can edit' : 'view only'}</span></span>
+          <span class="fcell">${sp.item_count ?? 0}</span>
+          <span class="fcell">${fmtDate(sp.created_at)}</span>
+          <button class="icon-btn act-dots">${ICONS.dots}</button>
+        </div>`).join('')}</div>`
+      : `<div class="empty-state">${ICONS.cloud}
+        <h3>No shared spaces yet</h3><p>Create one — everyone with an account can access it</p></div>`}`;
+    $('#sp-new', c).onclick = () => newSpaceDialog();
+    $$('.file-row[data-id]', c).forEach(el => {
+      const sp = spaces.find(x => x.id === +el.dataset.id);
+      el.ondblclick = () => openSpace(sp);
+      el.onclick = e => { if (!e.target.closest('.act-dots')) openSpace(sp); };
+      const dots = $('.act-dots', el);
+      dots.onclick = e => {
+        e.stopPropagation();
+        const r = dots.getBoundingClientRect();
+        const isOwner = sp.permission === 'owner';
+        ctxMenu(r.left, r.bottom + 4, [
+          { label: 'Open space', icon: ICONS.folder, fn: () => openSpace(sp) },
+          ...(isOwner ? [
+            { label: 'Rename space', icon: ICONS.rename, fn: () => renameDialog(sp, () => renderSpaces()) },
+            { label: 'Delete space', icon: ICONS.trash, danger: true, fn: () => deleteItem(sp, () => renderSpaces()) },
+          ] : []),
+        ]);
+      };
+    });
+  } catch (err) {
+    c.innerHTML = `<div class="empty-state"><h3>${esc(err.message)}</h3></div>`;
+  }
+}
+async function openSpace(sp) {
+  state.browseUser = null;
+  state.section = 'drive';
+  $('#toolbar').style.display = 'flex';
+  $('#search-box').style.display = 'flex';
+  $('#view-toggle').style.display = 'flex';
+  $$('.nav-item').forEach(n => n.classList.remove('active'));
+  $('[data-nav="spaces"]').classList.add('active');
+  await loadFolder(sp.id);
+}
+function newSpaceDialog() {
+  const bd = openModal(`${modalHead('New shared space')}
+    <div class="modal-body">
+      <label>Space name<input id="ns-name" type="text" placeholder="e.g. Team Files"></label>
+      <label>Access for everyone
+        <select id="ns-perm">
+          <option value="editor">Everyone can add &amp; edit files</option>
+          <option value="viewer">Everyone can view only</option>
+        </select>
+      </label>
+      <p class="fcell" style="font-size:12px">All user accounts will be able to open this space. New accounts get access automatically.</p>
+    </div>
+    <div class="modal-foot">
+      <button class="btn modal-x">Cancel</button>
+      <button class="btn btn-primary" id="ns-ok">Create space</button>
+    </div>`, { width: 420 });
+  $('#ns-name', bd).focus();
+  $('#ns-ok', bd).onclick = async () => {
+    const name = $('#ns-name', bd).value.trim();
+    if (!name) return;
+    try {
+      await api('/api/spaces', { method: 'POST', body: JSON.stringify({ name, permission: $('#ns-perm', bd).value }) });
+      bd.close();
+      toast('Space created — everyone can access it');
+      renderSpaces();
+    } catch (err) { toast(err.message, true); }
+  };
+}
+
+/* ---------------- gallery ---------------- */
+async function renderGallery() {
+  const c = $('#content');
+  c.innerHTML = '<div class="empty-state">Loading…</div>';
+  try {
+    const d = await api('/api/gallery');
+    const items = d.items || [];
+    if (!items.length) {
+      c.innerHTML = `<div class="empty-state">${ICONS.image}
+        <h3>No photos or videos</h3><p>Upload images or videos to see them here</p></div>`;
+      return;
+    }
+    c.innerHTML = `<div class="gallery-grid">${items.map((f, i) => `
+      <div class="gallery-item" data-i="${i}">
+        ${f.mime_type.startsWith('video/')
+          ? `<video src="/api/files/${f.id}/download?inline=1" muted preload="metadata"></video><div class="play">${ICONS.play}</div>`
+          : `<img loading="lazy" src="/api/files/${f.id}/download?inline=1" alt="">`}
+        ${f.permission && f.permission !== 'owner' ? `<span class="pill ${f.permission} gtag">${f.permission}</span>` : ''}
+        <div class="glabel">${esc(f.name)}${f.owner_name ? ` · @${esc(f.owner_name)}` : ''}</div>
+      </div>`).join('')}</div>`;
+    $$('.gallery-item', c).forEach(el => el.onclick = () => openLightbox(items, +el.dataset.i));
+  } catch (err) {
+    c.innerHTML = `<div class="empty-state"><h3>${esc(err.message)}</h3></div>`;
+  }
+}
+
+/* ---------------- my links ---------------- */
+async function renderMyLinks() {
+  const c = $('#content');
+  c.innerHTML = '<div class="empty-state">Loading…</div>';
+  try {
+    const d = await api('/api/links');
+    const items = d.items || [];
+    if (!items.length) {
+      c.innerHTML = `<div class="empty-state">${ICONS.link}
+        <h3>No share links</h3><p>Create a link from any file's Share menu</p></div>`;
+      return;
+    }
+    c.innerHTML = `<div class="file-table">
+      <div class="file-row head" style="grid-template-columns:34px 1fr 110px 140px 1fr 80px">
+        <span></span><span>File</span><span>Access</span><span>Expires</span><span>Link</span><span></span></div>
+      ${items.map(l => {
+        const url = `${location.origin}/s/${l.token}`;
+        return `<div class="file-row" data-id="${l.id}" style="grid-template-columns:34px 1fr 110px 140px 1fr 80px">
+          <span class="ficon">${l.is_folder ? ICONS.folder : ICONS.file}</span>
+          <span class="fname">${esc(l.file_name)}</span>
+          <span class="fcell"><span class="pill ${l.permission}">${l.permission}</span></span>
+          <span class="fcell">${l.expires_at ? fmtDate(l.expires_at) : 'Never'}</span>
+          <span class="fcell lurl" style="direction:rtl;text-align:left">${esc(url)}</span>
+          <span style="display:flex;gap:2px">
+            <button class="icon-btn lk-copy" data-url="${esc(url)}" title="Copy">${ICONS.copy}</button>
+            <button class="icon-btn lk-del" title="Delete">${ICONS.trash}</button>
+          </span>
+        </div>`;
+      }).join('')}</div>`;
+    $$('.lk-copy', c).forEach(b => b.onclick = e => {
+      e.stopPropagation();
+      navigator.clipboard.writeText(b.dataset.url).then(() => toast('Link copied'));
+    });
+    $$('.file-row[data-id]', c).forEach(row => {
+      $('.lk-del', row).onclick = async e => {
+        e.stopPropagation();
+        await api(`/api/links/${row.dataset.id}`, { method: 'DELETE' });
+        toast('Link deleted');
+        renderMyLinks();
+      };
+    });
+  } catch (err) {
+    c.innerHTML = `<div class="empty-state"><h3>${esc(err.message)}</h3></div>`;
+  }
+}
+
+/* ---------------- admin ---------------- */
+async function renderAdminOverview() {
+  const c = $('#content');
+  try {
+    const st = await api('/api/admin/stats');
+    c.innerHTML = `<div class="section-title">System overview</div>
+      <div class="stat-cards">
+        <div class="stat-card"><div class="snum">${st.users}</div><div class="slabel">Users</div></div>
+        <div class="stat-card"><div class="snum">${st.files}</div><div class="slabel">Files</div></div>
+        <div class="stat-card"><div class="snum">${st.folders}</div><div class="slabel">Folders</div></div>
+        <div class="stat-card"><div class="snum">${fmtSize(st.total_bytes)}</div><div class="slabel">Storage used</div></div>
+        <div class="stat-card"><div class="snum">${st.shares}</div><div class="slabel">Shares</div></div>
+        <div class="stat-card"><div class="snum">${st.links}</div><div class="slabel">Public links</div></div>
+      </div>`;
+  } catch (err) {
+    c.innerHTML = `<div class="empty-state"><h3>${esc(err.message)}</h3></div>`;
+  }
+}
+
+async function renderAdminUsers() {
+  const c = $('#content');
+  c.innerHTML = '<div class="empty-state">Loading…</div>';
+  try {
+    const d = await api('/api/admin/users');
+    const users = d.items || [];
+    c.innerHTML = `
+      <div style="display:flex;justify-content:space-between;align-items:center;margin:8px 0 14px">
+        <div class="section-title" style="margin:0">User accounts</div>
+        <button class="btn btn-primary" id="au-new">+ New user</button>
+      </div>
+      <div class="admin-table">
+        <div class="admin-row head"><span></span><span>User</span><span>Username</span><span>Role</span><span>Storage</span><span>Joined</span><span></span></div>
+        ${users.map(u => `<div class="admin-row" data-id="${u.id}">
+          <div class="avatar" style="width:30px;height:30px;font-size:12px">${esc(u.display_name[0].toUpperCase())}</div>
+          <span class="u-browse" style="font-weight:550;cursor:pointer" title="Browse this user's files">${esc(u.display_name)}</span>
+          <span class="fcell">@${esc(u.username)}</span>
+          <span><span class="pill ${u.role}">${u.role}</span></span>
+          <span class="fcell">${fmtSize(u.used_bytes)}</span>
+          <span class="fcell">${fmtDate(u.created_at)}</span>
+          <button class="icon-btn act-dots">${ICONS.dots}</button>
+        </div>`).join('')}
+      </div>`;
+    $('#au-new', c).onclick = () => newUserDialog();
+    $$('.admin-row[data-id]', c).forEach(row => {
+      const u = users.find(x => x.id === +row.dataset.id);
+      $('.u-browse', row).onclick = () => browseUserFiles(u);
+      const dots = $('.act-dots', row);
+      dots.onclick = e => {
+        e.stopPropagation();
+        const r = dots.getBoundingClientRect();
+        ctxMenu(r.left, r.bottom + 4, [
+          { label: 'Browse files', icon: ICONS.folder, fn: () => browseUserFiles(u) },
+          { label: 'Edit user', icon: ICONS.rename, fn: () => editUserDialog(u) },
+          { label: 'Reset password', icon: ICONS.info, fn: () => resetPwDialog(u) },
+          '-',
+          { label: 'Delete user', icon: ICONS.trash, danger: true, fn: () => deleteUser(u) },
+        ]);
+      };
+    });
+  } catch (err) {
+    c.innerHTML = `<div class="empty-state"><h3>${esc(err.message)}</h3></div>`;
+  }
+}
+
+function newUserDialog() {
+  const bd = openModal(`${modalHead('Create user')}
+    <div class="modal-body">
+      <label>Username<input id="nu-user" type="text" autocomplete="off"></label>
+      <label>Display name<input id="nu-name" type="text" autocomplete="off"></label>
+      <label>Password<input id="nu-pass" type="password" autocomplete="new-password"></label>
+      <label>Role<select id="nu-role"><option value="user">Member</option><option value="admin">Administrator</option></select></label>
+      <div class="form-error hidden" id="nu-err"></div>
+    </div>
+    <div class="modal-foot">
+      <button class="btn modal-x">Cancel</button>
+      <button class="btn btn-primary" id="nu-ok">Create</button>
+    </div>`);
+  $('#nu-ok', bd).onclick = async () => {
+    try {
+      await api('/api/admin/users', {
+        method: 'POST',
+        body: JSON.stringify({
+          username: $('#nu-user', bd).value.trim(),
+          display_name: $('#nu-name', bd).value.trim(),
+          password: $('#nu-pass', bd).value,
+          role: $('#nu-role', bd).value,
+        }),
+      });
+      toast('User created');
+      bd.close();
+      renderAdminUsers();
+    } catch (err) {
+      const e = $('#nu-err', bd); e.textContent = err.message; e.classList.remove('hidden');
+    }
+  };
+}
+
+function editUserDialog(u) {
+  const bd = openModal(`${modalHead('Edit @' + u.username)}
+    <div class="modal-body">
+      <label>Display name<input id="eu-name" type="text" value="${esc(u.display_name)}"></label>
+      <label>Role<select id="eu-role">
+        <option value="user" ${u.role === 'user' ? 'selected' : ''}>Member</option>
+        <option value="admin" ${u.role === 'admin' ? 'selected' : ''}>Administrator</option>
+      </select></label>
+      <div class="form-error hidden" id="eu-err"></div>
+    </div>
+    <div class="modal-foot">
+      <button class="btn modal-x">Cancel</button>
+      <button class="btn btn-primary" id="eu-ok">Save</button>
+    </div>`);
+  $('#eu-ok', bd).onclick = async () => {
+    try {
+      await api(`/api/admin/users/${u.id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ display_name: $('#eu-name', bd).value.trim(), role: $('#eu-role', bd).value }),
+      });
+      toast('User updated');
+      bd.close();
+      renderAdminUsers();
+    } catch (err) {
+      const e = $('#eu-err', bd); e.textContent = err.message; e.classList.remove('hidden');
+    }
+  };
+}
+
+function resetPwDialog(u) {
+  promptModal('Reset password', `New password for @${u.username}`, '', async v => {
+    await api(`/api/admin/users/${u.id}`, { method: 'PATCH', body: JSON.stringify({ password: v }) });
+    toast('Password updated');
+  });
+}
+
+function deleteUser(u) {
+  confirmModal('Delete user', `Delete @${u.username} and all their files? This cannot be undone.`, async () => {
+    await api(`/api/admin/users/${u.id}`, { method: 'DELETE' });
+    toast('User deleted');
+    renderAdminUsers();
+  });
+}
+
+/* ---------------- admin: storage ---------------- */
+async function renderAdminStorage() {
+  const c = $('#content');
+  c.innerHTML = '<div class="empty-state">Loading…</div>';
+  try {
+    const [info, disks] = await Promise.all([api('/api/admin/storage'), api('/api/admin/disks')]);
+    const usedPct = info.total ? Math.min(100, (info.total - info.free) / info.total * 100) : 0;
+    c.innerHTML = `
+      <div class="section-title">Current storage location</div>
+      <div class="stat-card" style="margin-bottom:6px">
+        <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:14px">
+          <div style="min-width:0">
+            <div style="font-weight:650;font-size:15px;word-break:break-all">${esc(info.path)}</div>
+            <div class="slabel">${info.file_count} files · ${fmtSize(info.used_bytes)} stored
+              ${info.locked ? '· <span class="pill admin">pinned by STORAGE_DIR env</span>' : ''}</div>
+          </div>
+          <div style="min-width:220px;flex:1;max-width:360px">
+            <div style="display:flex;justify-content:space-between;font-size:12px;color:var(--muted);margin-bottom:5px">
+              <span>Disk usage</span><span>${fmtSize(info.total - info.free)} / ${fmtSize(info.total)}</span></div>
+            <div class="progress"><div style="width:${usedPct.toFixed(1)}%"></div></div>
+            <div style="font-size:12px;color:var(--muted);margin-top:4px">${fmtSize(info.free)} free</div>
+          </div>
+        </div>
+      </div>
+      ${info.locked ? `<div class="stat-card" style="color:var(--muted);font-size:13px">
+        Storage path is fixed by the <code>STORAGE_DIR</code> environment variable. Unset it to change the path here.</div>` : `
+      <div class="section-title">Available disks &amp; mounts</div>
+      <div class="stat-cards">${(disks.items || []).map(d => {
+        const pct = d.total ? Math.min(100, (d.total - d.free) / d.total * 100) : 0;
+        return `<div class="stat-card disk-card" data-path="${esc(d.path)}">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px">
+            <div style="font-weight:650;font-size:13.5px;word-break:break-all">${esc(d.path)}</div>
+            ${d.in_use ? '<span class="pill editor">in use</span>' : ''}
+          </div>
+          <div class="slabel">${esc(d.source)} · ${esc(d.fs_type)}${d.read_only ? ' · read-only' : ''}</div>
+          <div class="progress" style="margin:10px 0 4px"><div style="width:${pct.toFixed(1)}%"></div></div>
+          <div class="slabel">${fmtSize(d.free)} free of ${fmtSize(d.total)}</div>
+          <button class="btn use-disk" style="margin-top:10px" ${d.read_only ? 'disabled' : ''}>Use this disk</button>
+        </div>`;
+      }).join('') || '<div class="stat-card" style="grid-column:1/-1;color:var(--muted)">No writable mounts detected</div>'}</div>
+      <div class="section-title">Set storage path</div>
+      <div class="stat-card">
+        <label style="margin-bottom:10px">Storage path
+          <input id="st-path" type="text" value="${esc(info.path)}" spellcheck="false"></label>
+        <label style="display:flex;align-items:center;gap:8px;font-weight:400;color:var(--text);margin-bottom:14px">
+          <input id="st-migrate" type="checkbox" checked style="width:auto">
+          Move existing files to the new location</label>
+        <div class="form-error hidden" id="st-err"></div>
+        <div style="display:flex;gap:10px;flex-wrap:wrap">
+          <button class="btn btn-primary" id="st-save">Apply storage path</button>
+          <button class="btn" id="st-reset">Reset to default (${esc(info.default_path)})</button>
+        </div>
+      </div>`}`;
+    $$('.use-disk', c).forEach(b => b.onclick = () => {
+      const p = b.closest('.disk-card').dataset.path;
+      $('#st-path', c).value = (p === '/' ? '' : p.replace(/\/$/, '')) + '/clouddrive-storage';
+      $('#st-path', c).focus();
+    });
+    const save = async path => {
+      const errEl = $('#st-err', c);
+      errEl.classList.add('hidden');
+      try {
+        const d = await api('/api/admin/storage', {
+          method: 'PUT',
+          body: JSON.stringify({ path, migrate: $('#st-migrate', c)?.checked ?? true }),
+        });
+        toast(`Storage path updated — ${d.moved} file(s) moved${d.failed ? `, ${d.failed} failed` : ''}`);
+        renderAdminStorage();
+      } catch (err) {
+        errEl.textContent = err.message;
+        errEl.classList.remove('hidden');
+      }
+    };
+    const sv = $('#st-save', c);
+    if (sv) sv.onclick = () => { const p = $('#st-path', c).value.trim(); if (p) save(p); };
+    const rs = $('#st-reset', c);
+    if (rs) rs.onclick = () => save(info.default_path);
+  } catch (err) {
+    c.innerHTML = `<div class="empty-state"><h3>${esc(err.message)}</h3></div>`;
+  }
+}
+
+/* ---------------- boot ---------------- */
+(async function boot() {
+  try {
+    const d = await api('/api/me');
+    state.user = d.user;
+    showApp();
+  } catch {
+    showLogin();
+  }
+})();
