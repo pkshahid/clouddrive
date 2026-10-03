@@ -707,7 +707,10 @@ async function shareDialog(f) {
     list.innerHTML = d.items.map(l => {
       const url = `${location.origin}/s/${l.token}`;
       return `<div class="link-row" data-id="${l.id}">
-        <span class="pill ${l.permission}">${l.permission}</span>
+        <select class="sh-perm lk-perm" title="Link access">
+          <option value="viewer" ${l.permission === 'viewer' ? 'selected' : ''}>Viewer</option>
+          <option value="editor" ${l.permission === 'editor' ? 'selected' : ''}>Editor</option>
+        </select>
         <span class="lurl">${esc(url)}</span>
         ${l.expires_at ? `<span class="ssub" title="Expires">${fmtDate(l.expires_at)}</span>` : ''}
         <button class="icon-btn lk-copy" title="Copy link" data-url="${esc(url)}">${ICONS.copy}</button>
@@ -718,6 +721,13 @@ async function shareDialog(f) {
       navigator.clipboard.writeText(b.dataset.url).then(() => toast('Link copied'));
     });
     $$('.link-row', list).forEach(row => {
+      $('.lk-perm', row).onchange = async e => {
+        try {
+          await api(`/api/links/${row.dataset.id}`, { method: 'PATCH', body: JSON.stringify({ permission: e.target.value }) });
+          toast('Link access updated');
+        } catch (err) { toast(err.message, true); e.target.value = e.target.dataset.prev || 'viewer'; }
+        e.target.dataset.prev = e.target.value;
+      };
       $('.lk-del', row).onclick = async () => {
         await api(`/api/links/${row.dataset.id}`, { method: 'DELETE' });
         toast('Link deleted');
@@ -988,6 +998,7 @@ async function renderSpaces() {
         ctxMenu(r.left, r.bottom + 4, [
           { label: 'Open space', icon: ICONS.folder, fn: () => openSpace(sp) },
           ...(isOwner ? [
+            { label: 'Change access…', icon: ICONS.share, fn: () => shareDialog(sp) },
             { label: 'Rename space', icon: ICONS.rename, fn: () => renameDialog(sp, () => renderSpaces()) },
             { label: 'Delete space', icon: ICONS.trash, danger: true, fn: () => deleteItem(sp, () => renderSpaces()) },
           ] : []),
@@ -1083,7 +1094,10 @@ async function renderMyLinks() {
         return `<div class="file-row" data-id="${l.id}" style="grid-template-columns:34px 1fr 110px 140px 1fr 80px">
           <span class="ficon">${l.is_folder ? ICONS.folder : ICONS.file}</span>
           <span class="fname">${esc(l.file_name)}</span>
-          <span class="fcell"><span class="pill ${l.permission}">${l.permission}</span></span>
+          <span class="fcell"><select class="sh-perm lk-perm" title="Link access">
+            <option value="viewer" ${l.permission === 'viewer' ? 'selected' : ''}>Viewer</option>
+            <option value="editor" ${l.permission === 'editor' ? 'selected' : ''}>Editor</option>
+          </select></span>
           <span class="fcell">${l.expires_at ? fmtDate(l.expires_at) : 'Never'}</span>
           <span class="fcell lurl" style="direction:rtl;text-align:left">${esc(url)}</span>
           <span style="display:flex;gap:2px">
@@ -1097,6 +1111,12 @@ async function renderMyLinks() {
       navigator.clipboard.writeText(b.dataset.url).then(() => toast('Link copied'));
     });
     $$('.file-row[data-id]', c).forEach(row => {
+      $('.lk-perm', row).onchange = async e => {
+        try {
+          await api(`/api/links/${row.dataset.id}`, { method: 'PATCH', body: JSON.stringify({ permission: e.target.value }) });
+          toast('Link access updated');
+        } catch (err) { toast(err.message, true); renderMyLinks(); }
+      };
       $('.lk-del', row).onclick = async e => {
         e.stopPropagation();
         await api(`/api/links/${row.dataset.id}`, { method: 'DELETE' });

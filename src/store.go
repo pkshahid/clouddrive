@@ -1081,6 +1081,14 @@ func (s *Store) ListLinksForFile(fileID int64) ([]Link, error) {
 	return out, rows.Err()
 }
 
+func (s *Store) UpdateLinkPerm(id int64, perm string) error {
+	if perm != "editor" && perm != "viewer" {
+		return errors.New("invalid permission")
+	}
+	_, err := s.db.Exec(`UPDATE links SET permission=$1 WHERE id=$2`, perm, id)
+	return err
+}
+
 func (s *Store) DeleteLink(id int64) error {
 	_, err := s.db.Exec(`DELETE FROM links WHERE id=$1`, id)
 	return err

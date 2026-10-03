@@ -154,6 +154,34 @@ func (s *Server) handleCreateLink(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]any{"link": l})
 }
 
+// PATCH /api/links/{id} {permission}
+func (s *Server) handleUpdateLink(w http.ResponseWriter, r *http.Request) {
+	u := userFrom(r)
+	id, _ := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	l, err := s.store.GetLink(id)
+	if err != nil {
+		writeErr(w, 404, "link not found")
+		return
+	}
+	perm, _ := s.store.AccessFor(l.FileID, u)
+	if perm != "owner" {
+		writeErr(w, 403, "only the owner can modify links")
+		return
+	}
+	var in struct {
+		Permission string `json:"permission"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
+		writeErr(w, 400, "bad request")
+		return
+	}
+	if err := s.store.UpdateLinkPerm(id, in.Permission); err != nil {
+		writeErr(w, 400, err.Error())
+		return
+	}
+	writeJSON(w, 200, map[string]bool{"ok": true})
+}
+
 // DELETE /api/links/{id}
 func (s *Server) handleDeleteLink(w http.ResponseWriter, r *http.Request) {
 	u := userFrom(r)

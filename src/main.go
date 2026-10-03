@@ -74,6 +74,7 @@ func main() {
 	mux.HandleFunc("GET /api/files/{id}/links", s.requireAuth(s.handleListLinks))
 	mux.HandleFunc("POST /api/files/{id}/links", s.requireAuth(s.handleCreateLink))
 	mux.HandleFunc("GET /api/links", s.requireAuth(s.handleMyLinks))
+	mux.HandleFunc("PATCH /api/links/{id}", s.requireAuth(s.handleUpdateLink))
 	mux.HandleFunc("DELETE /api/links/{id}", s.requireAuth(s.handleDeleteLink))
 	mux.HandleFunc("GET /api/public/{token}", s.handlePublicMeta)
 	mux.HandleFunc("GET /api/public/{token}/download", s.handlePublicDownload)
