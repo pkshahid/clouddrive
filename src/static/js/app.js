@@ -1371,7 +1371,7 @@ async function renderGallery() {
     c.innerHTML = `<div class="gallery-grid">${items.map((f, i) => `
       <div class="gallery-item" data-i="${i}">
         ${f.mime_type.startsWith('video/')
-          ? `<video src="/api/files/${f.id}/download?inline=1" muted preload="metadata"></video><div class="play">${ICONS.play}</div>`
+          ? `<video src="/api/files/${f.id}/download?inline=1" muted preload="metadata" playsinline disablepictureinpicture></video><div class="play">${ICONS.play}</div>`
           : `<img loading="lazy" src="/api/files/${f.id}/download?inline=1" alt="">`}
         ${f.permission && f.permission !== 'owner' ? `<span class="pill ${f.permission} gtag">${f.permission}</span>` : ''}
         <div class="glabel">${esc(f.name)}${f.owner_name ? ` · @${esc(f.owner_name)}` : ''}</div>

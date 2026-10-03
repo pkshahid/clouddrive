@@ -95,6 +95,10 @@ async function cdPreviewInto(el, f, src, dl, stream) {
     case 'video': {
       const vsrc = stream || src;
       el.innerHTML = `<video class="pv-media" src="${vsrc}" controls autoplay playsinline></video>`;
+      // if unmuted autoplay is blocked the video would sit on its first
+      // frame looking like a static thumbnail — retry muted so it plays
+      const vid = el.firstChild;
+      vid.play?.().catch(() => { vid.muted = true; vid.play().catch(() => {}); });
       if (stream && !_PV_NATIVE_VID.has(_pvExt(f))) {
         // only shim seeks for live ffmpeg pipes — cached transcodes and
         // native files serve real byte ranges
