@@ -82,6 +82,7 @@ body {
   transition: background-color .2s, color .2s;
 }
 .hidden { display: none !important; }
+[hidden] { display: none !important; }
 svg { display: block; }
 .icon-btn svg, .btn svg, .nav-item svg { width: 18px; height: 18px; }
 
