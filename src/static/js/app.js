@@ -1134,6 +1134,7 @@ async function renderCDN() {
         <span style="min-width:0">Base URL: <code style="word-break:break-all">${esc(d.base_url)}</code>
           ${d.site_host ? '' : '<span class="slabel">(auto — request host)</span>'}</span>
         <span style="display:flex;gap:8px">
+          <button class="btn" id="cdn-copy" title="Copy the CDN base URL — append a file path to it">${ICONS.copy} Copy CDN URL</button>
           ${isAdmin ? '<button class="btn" id="cdn-base">Set base URL</button>' : ''}
           <button class="btn btn-primary" id="cdn-up">${ICONS.upload} Upload files</button>
         </span>
@@ -1164,6 +1165,8 @@ async function renderCDN() {
       fi.onchange = () => { if (fi.files.length) cdnUpload(fi.files); };
       fi.click();
     });
+    $('#cdn-copy', c).onclick = () =>
+      navigator.clipboard.writeText(d.base_url + '/cdn/').then(() => toast('CDN URL copied — append a file path to use it'));
     const baseBtn = $('#cdn-base', c);
     if (baseBtn) baseBtn.onclick = () =>
       promptModal('CDN base URL', 'Site host / base URL (empty = use request host)', d.site_host || '', async v => {
