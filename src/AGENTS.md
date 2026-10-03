@@ -57,6 +57,7 @@ DATABASE_URL="postgres://user:pass@127.0.0.1:5432/clouddrive?sslmode=disable" ./
 
 - `main.go` — routes & bootstrap; `store.go` — schema/queries (pgx, `$N` placeholders); `auth.go`, `files.go`, `sharing.go`, `admin.go` — handlers; `context.go` — request user helpers
 - `static/` — index.html + js/app.js (SPA), share.html + js/share.js (public link page), css/styles.css
+- Theming: all colors flow through CSS vars in `:root`; `html[data-theme="dark"]` overrides them (plus `color-scheme`). Toggle lives in the user-chip account menu (`toggleTheme`); choice persists in `localStorage.theme`; an inline head script applies it pre-paint (falls back to `prefers-color-scheme`). New UI colors must use vars, never hex.
 - `static/js/preview.js` — shared preview engine (image/video/audio/pdf/markdown/docx/xlsx/csv/text). Viewers vendored in `static/vendor/`: marked 15, DOMPurify 3, mammoth 1.9, SheetJS 0.18.5 — lazy-loaded via `cdLoadScript`.
 - `serveFileContent` sniffs Content-Type when stored mime is octet-stream (files uploaded without a type still preview correctly).
 - Permission model: `owner` > `editor` > `viewer`; shares propagate to folder descendants via ancestor walk (`AccessFor`)
