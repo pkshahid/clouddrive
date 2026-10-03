@@ -136,6 +136,25 @@ function confirmModal(title, msg, onYes, danger = true) {
     </div>`);
   $('#cf-yes', bd).onclick = async () => { await onYes(); bd.close(); };
 }
+// typed confirmation for irreversible actions (delete stays disabled until
+// the exact word is entered)
+function typeConfirmModal(title, msg, word, onYes) {
+  const bd = openModal(`${modalHead(title)}
+    <div class="modal-body">
+      <p style="color:var(--muted);margin-bottom:14px">${esc(msg)}</p>
+      <label>Type <b>${esc(word)}</b> to confirm
+        <input id="tc-val" type="text" autocomplete="off" spellcheck="false"></label>
+    </div>
+    <div class="modal-foot">
+      <button class="btn modal-x">Cancel</button>
+      <button class="btn btn-danger" id="tc-yes" disabled>Delete</button>
+    </div>`);
+  const inp = $('#tc-val', bd), yes = $('#tc-yes', bd);
+  inp.oninput = () => { yes.disabled = inp.value.trim() !== word; };
+  inp.onkeydown = e => { if (e.key === 'Enter' && !yes.disabled) yes.click(); };
+  inp.focus();
+  yes.onclick = async () => { await onYes(); bd.close(); };
+}
 function promptModal(title, label, initial, onOk) {
   const bd = openModal(`${modalHead(title)}
     <div class="modal-body"><label>${esc(label)}<input id="pm-val" type="text" value="${esc(initial || '')}"></label></div>
@@ -1583,11 +1602,12 @@ function resetPwDialog(u) {
 }
 
 function deleteUser(u) {
-  confirmModal('Delete user', `Delete @${u.username} and all their files? This cannot be undone.`, async () => {
-    await api(`/api/admin/users/${u.id}`, { method: 'DELETE' });
-    toast('User deleted');
-    renderAdminUsers();
-  });
+  typeConfirmModal('Delete user', `This permanently deletes @${u.username} and all their files. This cannot be undone.`,
+    u.username, async () => {
+      await api(`/api/admin/users/${u.id}`, { method: 'DELETE' });
+      toast('User deleted');
+      renderAdminUsers();
+    });
 }
 
 /* ---------------- admin: storage ---------------- */
