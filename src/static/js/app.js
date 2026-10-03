@@ -239,8 +239,6 @@ function showApp() {
   $('#login-view').classList.add('hidden');
   $('#app').classList.remove('hidden');
   const u = state.user;
-  $('#user-name').textContent = u.display_name;
-  $('#user-role').textContent = u.role === 'admin' ? 'Administrator' : 'Member';
   $('#user-avatar').textContent = (u.display_name || u.username)[0];
   $('#admin-nav').classList.toggle('hidden', u.role !== 'admin');
   navigate('drive');
@@ -273,14 +271,14 @@ function toggleTheme() {
   document.documentElement.dataset.theme = state.theme;
   try { localStorage.setItem('theme', state.theme); } catch {}
 }
-// user chip opens an account dropdown
-$('#user-chip').onclick = e => {
+// top-right avatar opens the account dropdown
+$('#btn-account').onclick = e => {
   e.stopPropagation();
   const u = state.user;
   if (!u) return;
   const r = e.currentTarget.getBoundingClientRect();
-  ctxMenu(r.left, r.top, [
-    { head: true, label: `@${u.username} · ${u.role}` },
+  ctxMenu(r.right - 210, r.bottom + 6, [
+    { head: true, label: `${u.display_name} · @${u.username}` },
     '-',
     { label: 'Downloads', icon: ICONS.download, fn: () => navigate('downloads') },
     { label: 'My links', icon: ICONS.link, fn: () => navigate('links') },
@@ -290,11 +288,6 @@ $('#user-chip').onclick = e => {
     '-',
     { label: 'Sign out', icon: ICONS.logout, danger: true, fn: doLogout },
   ]);
-  // open upward above the chip
-  if (ctxEl) {
-    const h = ctxEl.getBoundingClientRect().height;
-    ctxEl.style.top = Math.max(8, r.top - h - 6) + 'px';
-  }
 };
 
 /* ---------------- navigation ---------------- */
