@@ -748,6 +748,9 @@ func (s *Store) DeleteFile(id int64) error {
 	for _, p := range paths {
 		os.Remove(filepath.Join(s.StorageDir(), p))
 	}
+	for _, fid := range ids {
+		s.purgeStreamCache(fid)
+	}
 	return nil
 }
 

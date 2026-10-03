@@ -7,6 +7,7 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"strconv"
@@ -43,6 +44,27 @@ func ffmpegAvailable() string {
 
 // streamSem caps concurrent ffmpeg processes so transcodes can't melt the box.
 var streamSem = make(chan struct{}, 4)
+
+// streamCachePath is where a completed ffmpeg pipe is persisted. Once a file
+// has been transcoded/remuxed once, the cached fMP4 is served with normal
+// HTTP ranges — instant start, real seeking, no re-encode.
+func (s *Server) streamCacheDir() string {
+	return filepath.Join(s.store.dataDir, "streamcache")
+}
+func (s *Server) streamCachePath(f *FileItem) string {
+	return filepath.Join(s.streamCacheDir(),
+		fmt.Sprintf("%d-%d.mp4", f.ID, f.UpdatedAt.Unix()))
+}
+
+// purgeStreamCache drops cached transcodes for a file (called on delete and
+// when the stored file is replaced).
+func (s *Store) purgeStreamCache(id int64) {
+	matches, _ := filepath.Glob(filepath.Join(s.dataDir, "streamcache",
+		strconv.FormatInt(id, 10)+"-*.mp4*"))
+	for _, m := range matches {
+		os.Remove(m)
+	}
+}
 
 // probeCodecs reports whether the file's video/audio streams can be copied
 // into an MP4 container as-is (web-compatible codecs).
@@ -111,28 +133,51 @@ func (s *Server) serveStream(w http.ResponseWriter, r *http.Request, f *FileItem
 		return
 	}
 
+	start := streamStartParam(r)
+
+	// Cached transcode: serve the finished fMP4 with byte ranges — the player
+	// gets instant start and real seeking.
+	cachePath := s.streamCachePath(f)
+	if cf, err := os.Open(cachePath); err == nil {
+		defer cf.Close()
+		w.Header().Set("Content-Type", "video/mp4")
+		w.Header().Set("X-Stream-Mode", "cache")
+		http.ServeContent(w, r, f.Name, f.UpdatedAt, cf)
+		return
+	}
+
 	path := filepath.Join(s.store.StorageDir(), f.storagePath)
 	vcopy, acopy := probeCodecs(path)
 
 	mode := "remux"
 	args := []string{"-hide_banner", "-loglevel", "error"}
-	if st := streamStartParam(r); st > 0 {
-		args = append(args, "-ss", fmt.Sprintf("%.3f", st))
+	if start > 0 {
+		args = append(args, "-ss", fmt.Sprintf("%.3f", start))
 	}
 	args = append(args, "-i", path)
 	if vcopy {
 		args = append(args, "-c:v", "copy")
 	} else {
-		args = append(args, "-c:v", "libx264", "-preset", "veryfast", "-crf", "23",
-			"-pix_fmt", "yuv420p", "-vf", "scale='min(1600,iw)':-2")
+		// encode for throughput, not compression: small GOP + zerolatency +
+		// 1s fragments get the first playable bytes out in ~1-2s, and the
+		// bitrate cap keeps the LAN pipe ahead of playback
+		args = append(args, "-c:v", "libx264",
+			"-preset", "superfast", "-tune", "zerolatency",
+			"-crf", "26", "-g", "48", "-sc_threshold", "0",
+			"-maxrate", "5M", "-bufsize", "10M",
+			"-pix_fmt", "yuv420p", "-vf", "scale='min(1280,iw)':-2")
 		mode = "transcode"
 	}
 	if acopy {
 		args = append(args, "-c:a", "copy")
 	} else {
-		args = append(args, "-c:a", "aac", "-b:a", "160k")
+		args = append(args, "-c:a", "aac", "-b:a", "128k")
 	}
-	args = append(args, "-f", "mp4", "-movflags", "frag_keyframe+empty_moov+default_base_moof", "pipe:1")
+	args = append(args, "-f", "mp4",
+		"-movflags", "frag_keyframe+empty_moov+default_base_moof",
+		"-frag_duration", "1000000", // 1s fragments → player buffers small chunks
+		"-flush_packets", "1",
+		"pipe:1")
 
 	w.Header().Set("Content-Type", "video/mp4")
 	w.Header().Set("X-Stream-Mode", mode)
@@ -160,8 +205,57 @@ func (s *Server) serveStream(w http.ResponseWriter, r *http.Request, f *FileItem
 		writeErr(w, 500, "stream failed")
 		return
 	}
-	io.Copy(w, stdout)
-	if err := cmd.Wait(); err != nil && errBuf.Len() > 0 {
+
+	// Tee the pipe into the cache while streaming: a full-length stream
+	// (start=0) becomes a seekable file for every later play.
+	var cacheTmp *os.File
+	var src io.Reader = stdout
+	if start == 0 {
+		if err := os.MkdirAll(s.streamCacheDir(), 0o755); err == nil {
+			if cf, cerr := os.Create(cachePath + ".tmp"); cerr == nil {
+				cacheTmp = cf
+				src = io.TeeReader(stdout, cacheTmp)
+			}
+		}
+	}
+
+	buf := make([]byte, 64*1024)
+	fl, _ := w.(http.Flusher)
+	for {
+		n, rerr := src.Read(buf)
+		if n > 0 {
+			if _, werr := w.Write(buf[:n]); werr != nil {
+				break
+			}
+			if fl != nil {
+				fl.Flush()
+			}
+		}
+		if rerr != nil {
+			break
+		}
+	}
+	err = cmd.Wait()
+
+	if cacheTmp != nil {
+		cacheTmp.Close()
+		if err == nil && r.Context().Err() == nil {
+			// clean run: promote the temp file to the seekable cache, then
+			// drop stale variants from previous file versions
+			if os.Rename(cachePath+".tmp", cachePath) == nil {
+				matches, _ := filepath.Glob(filepath.Join(s.streamCacheDir(),
+					strconv.FormatInt(f.ID, 10)+"-*.mp4*"))
+				for _, m := range matches {
+					if m != cachePath {
+						os.Remove(m)
+					}
+				}
+			}
+		} else {
+			os.Remove(cachePath + ".tmp")
+		}
+	}
+	if err != nil && errBuf.Len() > 0 {
 		log.Printf("ffmpeg stream %d: %v: %s", f.ID, err, strings.TrimSpace(errBuf.String()))
 	}
 }

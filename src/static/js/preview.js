@@ -95,7 +95,13 @@ async function cdPreviewInto(el, f, src, dl, stream) {
     case 'video': {
       const vsrc = stream || src;
       el.innerHTML = `<video class="pv-media" src="${vsrc}" controls autoplay playsinline></video>`;
-      if (stream && !_PV_NATIVE_VID.has(_pvExt(f))) _pvPipedSeek(el.firstChild, vsrc);
+      if (stream && !_PV_NATIVE_VID.has(_pvExt(f))) {
+        // only shim seeks for live ffmpeg pipes — cached transcodes and
+        // native files serve real byte ranges
+        fetch(vsrc, { method: 'HEAD' }).then(h => {
+          if (!h.headers.get('Accept-Ranges')) _pvPipedSeek(el.firstChild, vsrc);
+        }).catch(() => _pvPipedSeek(el.firstChild, vsrc));
+      }
       break;
     }
     case 'audio':
