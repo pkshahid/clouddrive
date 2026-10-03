@@ -116,6 +116,9 @@ func main() {
 	mux.HandleFunc("GET /api/public/{token}/stream", s.handlePublicStream)
 	mux.HandleFunc("POST /api/public/{token}/upload", s.handlePublicUpload)
 
+	// Embeddable video player page (public — bound to a link token)
+	mux.HandleFunc("GET /embed/{token}", s.handleEmbed)
+
 	// Admin
 	mux.HandleFunc("GET /api/admin/users", s.requireAdmin(s.handleListUsers))
 	mux.HandleFunc("POST /api/admin/users", s.requireAdmin(s.handleCreateUser))

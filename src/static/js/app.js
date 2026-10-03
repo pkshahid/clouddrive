@@ -561,6 +561,9 @@ function fileCtxMenu(x, y, f) {
     entries.push({ label: 'Paste into', icon: ICONS.paste, fn: () => pasteInto(f.id) });
   }
   if (isOwner) entries.push({ label: 'Share', icon: ICONS.share, fn: () => shareDialog(f) });
+  if (isOwner && !f.is_folder && cdFileKind(f) === 'video') {
+    entries.push({ label: 'Embed video…', icon: ICONS.code, fn: () => embedDialog(f) });
+  }
   entries.push('-');
   if (canWrite) {
     entries.push({ label: 'Rename', icon: ICONS.rename, fn: () => renameDialog(f) });
@@ -1207,6 +1210,40 @@ async function renderCDN() {
   } catch (err) {
     c.innerHTML = `<div class="empty-state"><h3>${esc(err.message)}</h3></div>`;
   }
+}
+
+/* ---------------- video embed ---------------- */
+// /embed/{token} is a public iframe player bound to the file's share link —
+// create a viewer link on demand, then hand out an iframe snippet.
+async function embedDialog(f) {
+  try {
+    const d = await api(`/api/files/${f.id}/links`);
+    let link = (d.items || [])[0];
+    if (!link) {
+      link = (await api(`/api/files/${f.id}/links`, {
+        method: 'POST', body: JSON.stringify({ permission: 'viewer' }),
+      })).link;
+      toast('Share link created for the embed');
+    }
+    const url = `${location.origin}/embed/${link.token}`;
+    const code = `<iframe src="${url}" width="640" height="360" frameborder="0" allowfullscreen></iframe>`;
+    const bd = openModal(`${modalHead('Embed "' + f.name + '"')}
+      <div class="modal-body">
+        <p class="slabel" style="margin-bottom:12px">Paste the iframe on any site — no account needed to watch. Deleting the share link disables the embed.</p>
+        <label>Embed code<textarea id="emb-code" rows="3" readonly>${esc(code)}</textarea></label>
+        <label style="margin-top:10px">Embed URL<input id="emb-url" type="text" readonly value="${esc(url)}"></label>
+        <div style="font-weight:600;font-size:13px;margin:14px 0 6px">Preview</div>
+        <iframe src="${esc(url)}" style="width:100%;aspect-ratio:16/9;border:0;border-radius:10px;background:#000" allowfullscreen></iframe>
+      </div>
+      <div class="modal-foot">
+        <button class="btn" id="emb-copy-url">Copy URL</button>
+        <button class="btn btn-primary" id="emb-copy-code">Copy embed code</button>
+      </div>`, { width: 560 });
+    $('#emb-code', bd).onclick = e => e.target.select();
+    $('#emb-url', bd).onclick = e => e.target.select();
+    $('#emb-copy-code', bd).onclick = () => copyText(code, 'Embed code copied');
+    $('#emb-copy-url', bd).onclick = () => copyText(url, 'Embed URL copied');
+  } catch (e) { toast(e.message || 'Failed', true); }
 }
 
 /* ---------------- API keys (integrations) ---------------- */
