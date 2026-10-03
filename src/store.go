@@ -30,6 +30,7 @@ type User struct {
 	Username    string    `json:"username"`
 	DisplayName string    `json:"display_name"`
 	Role        string    `json:"role"`
+	Status      string    `json:"status"`
 	CreatedAt   time.Time `json:"created_at"`
 	UsedBytes   int64     `json:"used_bytes,omitempty"`
 }
@@ -293,6 +294,8 @@ func (s *Store) migrate() error {
 	-- shared spaces: grantee_id NULL means "shared with everyone"
 	ALTER TABLE shares ALTER COLUMN grantee_id DROP NOT NULL;
 	CREATE UNIQUE INDEX IF NOT EXISTS idx_shares_everyone ON shares(file_id) WHERE grantee_id IS NULL;
+	-- pending-approval accounts (self-registered users)
+	ALTER TABLE users ADD COLUMN IF NOT EXISTS status TEXT NOT NULL DEFAULT 'active';
 	`
 	_, err := s.db.Exec(schema)
 	return err
@@ -314,7 +317,7 @@ func (s *Store) SeedAdmin(username, password string) error {
 	if count > 0 {
 		return nil
 	}
-	_, err := s.CreateUser(username, password, "Administrator", "admin")
+	_, err := s.CreateUser(username, password, "Administrator", "admin", "active")
 	if err != nil {
 		return err
 	}
@@ -322,7 +325,7 @@ func (s *Store) SeedAdmin(username, password string) error {
 	return nil
 }
 
-func (s *Store) CreateUser(username, password, displayName, role string) (*User, error) {
+func (s *Store) CreateUser(username, password, displayName, role, status string) (*User, error) {
 	username = strings.TrimSpace(strings.ToLower(username))
 	if username == "" || len(username) < 2 {
 		return nil, errors.New("username must be at least 2 characters")
@@ -336,13 +339,16 @@ func (s *Store) CreateUser(username, password, displayName, role string) (*User,
 	if role != "admin" {
 		role = "user"
 	}
+	if status != "pending" {
+		status = "active"
+	}
 	hash, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
 	if err != nil {
 		return nil, err
 	}
 	var id int64
-	err = s.db.QueryRow(`INSERT INTO users (username, password_hash, display_name, role) VALUES ($1,$2,$3,$4) RETURNING id`,
-		username, string(hash), displayName, role).Scan(&id)
+	err = s.db.QueryRow(`INSERT INTO users (username, password_hash, display_name, role, status) VALUES ($1,$2,$3,$4,$5) RETURNING id`,
+		username, string(hash), displayName, role, status).Scan(&id)
 	if err != nil {
 		if strings.Contains(err.Error(), "duplicate key") {
 			return nil, errors.New("username already exists")
@@ -354,8 +360,8 @@ func (s *Store) CreateUser(username, password, displayName, role string) (*User,
 
 func (s *Store) GetUser(id int64) (*User, error) {
 	u := &User{}
-	err := s.db.QueryRow(`SELECT id, username, display_name, role, created_at FROM users WHERE id=$1`, id).
-		Scan(&u.ID, &u.Username, &u.DisplayName, &u.Role, &u.CreatedAt)
+	err := s.db.QueryRow(`SELECT id, username, display_name, role, status, created_at FROM users WHERE id=$1`, id).
+		Scan(&u.ID, &u.Username, &u.DisplayName, &u.Role, &u.Status, &u.CreatedAt)
 	if err != nil {
 		return nil, err
 	}
@@ -364,9 +370,9 @@ func (s *Store) GetUser(id int64) (*User, error) {
 
 func (s *Store) GetUserByName(username string) (*User, error) {
 	u := &User{}
-	err := s.db.QueryRow(`SELECT id, username, display_name, role, created_at FROM users WHERE username=$1`,
+	err := s.db.QueryRow(`SELECT id, username, display_name, role, status, created_at FROM users WHERE username=$1`,
 		strings.ToLower(username)).
-		Scan(&u.ID, &u.Username, &u.DisplayName, &u.Role, &u.CreatedAt)
+		Scan(&u.ID, &u.Username, &u.DisplayName, &u.Role, &u.Status, &u.CreatedAt)
 	if err != nil {
 		return nil, err
 	}
@@ -376,9 +382,9 @@ func (s *Store) GetUserByName(username string) (*User, error) {
 func (s *Store) CheckPassword(username, password string) (*User, error) {
 	u := &User{}
 	var hash string
-	err := s.db.QueryRow(`SELECT id, username, display_name, role, created_at, password_hash FROM users WHERE username=$1`,
+	err := s.db.QueryRow(`SELECT id, username, display_name, role, status, created_at, password_hash FROM users WHERE username=$1`,
 		strings.ToLower(username)).
-		Scan(&u.ID, &u.Username, &u.DisplayName, &u.Role, &u.CreatedAt, &hash)
+		Scan(&u.ID, &u.Username, &u.DisplayName, &u.Role, &u.Status, &u.CreatedAt, &hash)
 	if err != nil {
 		return nil, errors.New("invalid credentials")
 	}
@@ -390,7 +396,7 @@ func (s *Store) CheckPassword(username, password string) (*User, error) {
 
 func (s *Store) ListUsers() ([]User, error) {
 	rows, err := s.db.Query(`
-		SELECT u.id, u.username, u.display_name, u.role, u.created_at,
+		SELECT u.id, u.username, u.display_name, u.role, u.status, u.created_at,
 		       COALESCE((SELECT SUM(size) FROM files WHERE owner_id=u.id AND is_folder=false),0)
 		FROM users u ORDER BY u.id`)
 	if err != nil {
@@ -400,12 +406,21 @@ func (s *Store) ListUsers() ([]User, error) {
 	var out []User
 	for rows.Next() {
 		var u User
-		if err := rows.Scan(&u.ID, &u.Username, &u.DisplayName, &u.Role, &u.CreatedAt, &u.UsedBytes); err != nil {
+		if err := rows.Scan(&u.ID, &u.Username, &u.DisplayName, &u.Role, &u.Status, &u.CreatedAt, &u.UsedBytes); err != nil {
 			return nil, err
 		}
 		out = append(out, u)
 	}
 	return out, rows.Err()
+}
+
+// SetUserStatus marks a user active or pending (approval workflow).
+func (s *Store) SetUserStatus(id int64, status string) error {
+	if status != "active" && status != "pending" {
+		return errors.New("invalid status")
+	}
+	_, err := s.db.Exec(`UPDATE users SET status=$1 WHERE id=$2`, status, id)
+	return err
 }
 
 func (s *Store) UpdateUser(id int64, role, password, displayName string) error {

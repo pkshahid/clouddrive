@@ -29,7 +29,7 @@ func (s *Server) handleCreateUser(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, "bad request")
 		return
 	}
-	u, err := s.store.CreateUser(in.Username, in.Password, in.DisplayName, in.Role)
+	u, err := s.store.CreateUser(in.Username, in.Password, in.DisplayName, in.Role, "active")
 	if err != nil {
 		writeErr(w, 400, err.Error())
 		return
@@ -37,17 +37,24 @@ func (s *Server) handleCreateUser(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]any{"user": u})
 }
 
-// PATCH /api/admin/users/{id} {role?, password?, display_name?}
+// PATCH /api/admin/users/{id} {role?, password?, display_name?, status?}
 func (s *Server) handleUpdateUser(w http.ResponseWriter, r *http.Request) {
 	id, _ := strconv.ParseInt(r.PathValue("id"), 10, 64)
 	var in struct {
 		Role        string `json:"role"`
 		Password    string `json:"password"`
 		DisplayName string `json:"display_name"`
+		Status      string `json:"status"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
 		writeErr(w, 400, "bad request")
 		return
+	}
+	if in.Status != "" {
+		if err := s.store.SetUserStatus(id, in.Status); err != nil {
+			writeErr(w, 400, err.Error())
+			return
+		}
 	}
 	if err := s.store.UpdateUser(id, in.Role, in.Password, in.DisplayName); err != nil {
 		writeErr(w, 400, err.Error())

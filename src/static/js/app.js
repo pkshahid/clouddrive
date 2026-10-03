@@ -183,6 +183,7 @@ function showAuthForm(which) {
   $('#login-sub').textContent = reg ? 'Create your account' : 'Sign in to your account';
   $('#auth-toggle').textContent = reg ? '← Back to sign in' : 'Create an account';
   $('#login-error').classList.add('hidden');
+  $('#login-error').style.color = '';
   $('#reg-error').classList.add('hidden');
   (reg ? $('#reg-username') : $('#login-username')).focus();
 }
@@ -209,9 +210,16 @@ $('#register-form').addEventListener('submit', async e => {
         password: p1,
       }),
     });
-    state.user = d.user;
+    const uname = $('#reg-username').value.trim();
     $('#register-form').reset();
-    showApp();
+    showAuthForm('login');
+    $('#login-username').value = uname;
+    const note = $('#login-error');
+    note.textContent = d.pending
+      ? 'Account created — an administrator will approve it shortly, then you can sign in.'
+      : 'Account created — you can sign in now.';
+    note.classList.remove('hidden');
+    note.style.color = 'var(--ok, #1e8e4f)';
   } catch (err) {
     errEl.textContent = err.message;
     errEl.classList.remove('hidden');
@@ -231,6 +239,7 @@ $('#login-form').addEventListener('submit', async e => {
   e.preventDefault();
   const errEl = $('#login-error');
   errEl.classList.add('hidden');
+  errEl.style.color = '';
   try {
     const d = await api('/api/login', {
       method: 'POST',
@@ -1169,9 +1178,10 @@ async function renderAdminUsers() {
     const d = await api('/api/admin/users');
     const users = d.items || [];
     const cfg = await api('/api/admin/settings').catch(() => ({ registration_enabled: true }));
+    const pending = users.filter(u => u.status === 'pending');
     c.innerHTML = `
       <div style="display:flex;justify-content:space-between;align-items:center;margin:8px 0 14px">
-        <div class="section-title" style="margin:0">User accounts</div>
+        <div class="section-title" style="margin:0">User accounts${pending.length ? ` <span class="pill pending">${pending.length} pending</span>` : ''}</div>
         <button class="btn btn-primary" id="au-new">+ New user</button>
       </div>
       <label style="display:flex;align-items:center;gap:8px;font-size:13.5px;margin-bottom:14px;cursor:pointer">
@@ -1184,7 +1194,7 @@ async function renderAdminUsers() {
           <div class="avatar" style="width:30px;height:30px;font-size:12px">${esc(u.display_name[0].toUpperCase())}</div>
           <span class="u-browse" style="font-weight:550;cursor:pointer" title="Browse this user's files">${esc(u.display_name)}</span>
           <span class="fcell">@${esc(u.username)}</span>
-          <span><span class="pill ${u.role}">${u.role}</span></span>
+          <span><span class="pill ${u.role}">${u.role}</span>${u.status === 'pending' ? ' <span class="pill pending">pending</span>' : ''}</span>
           <span class="fcell">${fmtSize(u.used_bytes)}</span>
           <span class="fcell">${fmtDate(u.created_at)}</span>
           <button class="icon-btn act-dots">${ICONS.dots}</button>
@@ -1206,6 +1216,15 @@ async function renderAdminUsers() {
         const r = dots.getBoundingClientRect();
         ctxMenu(r.left, r.bottom + 4, [
           { label: 'Browse files', icon: ICONS.folder, fn: () => browseUserFiles(u) },
+          ...(u.status === 'pending' ? [
+            { label: 'Approve account', icon: ICONS.users, fn: async () => {
+              try {
+                await api(`/api/admin/users/${u.id}`, { method: 'PATCH', body: JSON.stringify({ status: 'active' }) });
+                toast(`@${u.username} approved`);
+                renderAdminUsers();
+              } catch (err) { toast(err.message, true); }
+            } },
+          ] : []),
           { label: 'Edit user', icon: ICONS.rename, fn: () => editUserDialog(u) },
           { label: 'Reset password', icon: ICONS.info, fn: () => resetPwDialog(u) },
           '-',

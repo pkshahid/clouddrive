@@ -32,7 +32,7 @@ func (s *Server) currentUser(r *http.Request) *User {
 		return nil
 	}
 	u, err := s.store.SessionUser(c.Value)
-	if err != nil {
+	if err != nil || u.Status != "active" {
 		return nil
 	}
 	return u
@@ -72,6 +72,10 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 	u, err := s.store.CheckPassword(in.Username, in.Password)
 	if err != nil {
 		writeErr(w, 401, "invalid username or password")
+		return
+	}
+	if u.Status == "pending" {
+		writeErr(w, 403, "your account is pending approval by an administrator")
 		return
 	}
 	if err := s.setSessionCookie(w, u); err != nil {
@@ -158,16 +162,13 @@ func (s *Server) handleRegister(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, "password must be at least 6 characters")
 		return
 	}
-	u, err := s.store.CreateUser(in.Username, in.Password, strings.TrimSpace(in.DisplayName), "user")
+	// self-registered accounts stay pending until an admin approves
+	u, err := s.store.CreateUser(in.Username, in.Password, strings.TrimSpace(in.DisplayName), "user", "pending")
 	if err != nil {
 		writeErr(w, 400, err.Error())
 		return
 	}
-	if err := s.setSessionCookie(w, u); err != nil {
-		writeErr(w, 500, "session error")
-		return
-	}
-	writeJSON(w, 200, map[string]any{"user": u})
+	writeJSON(w, 200, map[string]any{"user": u, "pending": true})
 }
 
 func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
