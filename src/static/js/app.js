@@ -1984,13 +1984,13 @@ async function renderAdminStorage() {
 /* ---------------- host files (admin) ---------------- */
 function hostEntryUrls(p) {
   const q = '?path=' + encodeURIComponent(p);
-  return { raw: '/api/admin/host/raw' + q, dl: '/api/admin/host/download' + q };
+  return { raw: '/api/admin/host/raw' + q, dl: '/api/admin/host/download' + q, stream: '/api/admin/host/stream' + q };
 }
 function hostPreview(h, p) {
   const u = hostEntryUrls(p);
   const f = {
     name: h.name, mime_type: h.mime_type || '', size: h.size,
-    publicSrc: u.raw, publicDl: u.dl, publicStream: u.raw,
+    publicSrc: u.raw, publicDl: u.dl, publicStream: u.stream,
   };
   openLightbox([f], 0);
 }

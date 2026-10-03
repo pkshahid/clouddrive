@@ -6,6 +6,8 @@ package main
 // external drives mounted on the host appear automatically.
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"mime"
 	"net/http"
@@ -151,6 +153,31 @@ func (s *Server) serveHostFile(w http.ResponseWriter, r *http.Request, download 
 // GET /api/admin/host/raw?path=…      — inline bytes w/ ranges (preview)
 func (s *Server) handleHostRaw(w http.ResponseWriter, r *http.Request) {
 	s.serveHostFile(w, r, false)
+}
+
+// GET /api/admin/host/stream?path=… — plays host/drive videos through the
+// same remux/transcode pipeline as stored files (mkv/avi/… → fMP4).
+func (s *Server) handleHostStream(w http.ResponseWriter, r *http.Request) {
+	full, err := resolveHost(r.URL.Query().Get("path"))
+	if err != nil {
+		writeErr(w, 403, err.Error())
+		return
+	}
+	fi, err := os.Stat(full)
+	if err != nil || fi.IsDir() {
+		writeErr(w, 404, "file not found")
+		return
+	}
+	ext := strings.ToLower(filepath.Ext(fi.Name()))
+	mt := mime.TypeByExtension(ext)
+	if nativeVideoExts[ext] || strings.HasPrefix(mt, "video/mp4") ||
+		strings.HasPrefix(mt, "video/webm") || ffmpegAvailable() == "" {
+		s.serveHostFile(w, r, false)
+		return
+	}
+	sum := sha256.Sum256([]byte(full))
+	s.serveStreamPath(w, r, full, fi.Name(), fi.ModTime(),
+		"host-"+hex.EncodeToString(sum[:8]))
 }
 
 // GET /api/admin/host/download?path=… — attachment download

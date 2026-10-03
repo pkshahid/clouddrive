@@ -30,6 +30,18 @@ const _PV_SHEET_EXTS = new Set(['xlsx', 'xls', 'xlsb', 'xlsm', 'ods', 'csv', 'ts
 // containers browsers play natively; anything else is piped through ffmpeg on
 // the server and can't range-seek — we reload with ?start=<sec> instead
 const _PV_NATIVE_VID = new Set(['mp4', 'm4v', 'mov', 'webm', 'ogv', 'ogg']);
+// ext fallbacks for files whose mime is missing/unknown (host listings only
+// map common types) — 'ts' intentionally included: transport streams are
+// what these classifiers meet in practice (Go/Chrome map .ts→video/MP2T too)
+const _PV_VIDEO_EXTS = new Set((
+  'mp4 m4v mov webm ogv ogg mkv avi wmv flv ts mts m2ts mpg mpeg mpe vob 3gp 3g2 m2v rmvb divx asf qt'
+).split(' '));
+const _PV_AUDIO_EXTS = new Set((
+  'mp3 wav flac m4a aac wma opus oga ogg mid midi kar aiff aif amr ac3 dts'
+).split(' '));
+const _PV_IMG_EXTS = new Set((
+  'jpg jpeg png gif webp bmp svg ico avif jfif pbm pgm ppm xbm xpm'
+).split(' '));
 
 function _pvExt(f) {
   return ((f.name || '').split('.').pop() || '').toLowerCase();
@@ -39,9 +51,9 @@ function _pvExt(f) {
 function cdFileKind(f) {
   const m = f.mime_type || '';
   const ext = _pvExt(f);
-  if (m.startsWith('image/')) return 'image';
-  if (m.startsWith('video/')) return 'video';
-  if (m.startsWith('audio/')) return 'audio';
+  if (m.startsWith('image/') || _PV_IMG_EXTS.has(ext)) return 'image';
+  if (m.startsWith('video/') || _PV_VIDEO_EXTS.has(ext)) return 'video';
+  if (m.startsWith('audio/') || _PV_AUDIO_EXTS.has(ext)) return 'audio';
   if (m === 'application/pdf' || ext === 'pdf') return 'pdf';
   if (_PV_MD_EXTS.has(ext) || m === 'text/markdown') return 'markdown';
   if (ext === 'docx' || m === 'application/vnd.openxmlformats-officedocument.wordprocessingml.document') return 'docx';

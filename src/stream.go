@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 )
 
 // Video streaming: browser-native containers are served directly with HTTP
@@ -45,15 +46,11 @@ func ffmpegAvailable() string {
 // streamSem caps concurrent ffmpeg processes so transcodes can't melt the box.
 var streamSem = make(chan struct{}, 4)
 
-// streamCachePath is where a completed ffmpeg pipe is persisted. Once a file
+// streamCacheDir is where a completed ffmpeg pipe is persisted. Once a file
 // has been transcoded/remuxed once, the cached fMP4 is served with normal
 // HTTP ranges — instant start, real seeking, no re-encode.
 func (s *Server) streamCacheDir() string {
 	return filepath.Join(s.store.dataDir, "streamcache")
-}
-func (s *Server) streamCachePath(f *FileItem) string {
-	return filepath.Join(s.streamCacheDir(),
-		fmt.Sprintf("%d-%d.mp4", f.ID, f.UpdatedAt.Unix()))
 }
 
 // purgeStreamCache drops cached transcodes for a file (called on delete and
@@ -132,21 +129,28 @@ func (s *Server) serveStream(w http.ResponseWriter, r *http.Request, f *FileItem
 		s.serveFileContent(w, r, f, true)
 		return
 	}
+	s.serveStreamPath(w, r, filepath.Join(s.store.StorageDir(), f.storagePath),
+		f.Name, f.UpdatedAt, strconv.FormatInt(f.ID, 10))
+}
 
+// serveStreamPath runs the ffmpeg pipe for a file at an arbitrary path —
+// shared by stored files (stem = file ID) and host/drive files (stem keyed
+// by path hash). cacheStem + modTime name the streamcache entry.
+func (s *Server) serveStreamPath(w http.ResponseWriter, r *http.Request, path, name string, modTime time.Time, cacheStem string) {
 	start := streamStartParam(r)
 
 	// Cached transcode: serve the finished fMP4 with byte ranges — the player
 	// gets instant start and real seeking.
-	cachePath := s.streamCachePath(f)
+	cachePath := filepath.Join(s.streamCacheDir(),
+		cacheStem+"-"+strconv.FormatInt(modTime.Unix(), 10)+".mp4")
 	if cf, err := os.Open(cachePath); err == nil {
 		defer cf.Close()
 		w.Header().Set("Content-Type", "video/mp4")
 		w.Header().Set("X-Stream-Mode", "cache")
-		http.ServeContent(w, r, f.Name, f.UpdatedAt, cf)
+		http.ServeContent(w, r, name, modTime, cf)
 		return
 	}
 
-	path := filepath.Join(s.store.StorageDir(), f.storagePath)
 	vcopy, acopy := probeCodecs(path)
 
 	mode := "remux"
@@ -244,7 +248,7 @@ func (s *Server) serveStream(w http.ResponseWriter, r *http.Request, f *FileItem
 			// drop stale variants from previous file versions
 			if os.Rename(cachePath+".tmp", cachePath) == nil {
 				matches, _ := filepath.Glob(filepath.Join(s.streamCacheDir(),
-					strconv.FormatInt(f.ID, 10)+"-*.mp4*"))
+					cacheStem+"-*.mp4*"))
 				for _, m := range matches {
 					if m != cachePath {
 						os.Remove(m)
@@ -256,6 +260,6 @@ func (s *Server) serveStream(w http.ResponseWriter, r *http.Request, f *FileItem
 		}
 	}
 	if err != nil && errBuf.Len() > 0 {
-		log.Printf("ffmpeg stream %d: %v: %s", f.ID, err, strings.TrimSpace(errBuf.String()))
+		log.Printf("ffmpeg stream %s: %v: %s", name, err, strings.TrimSpace(errBuf.String()))
 	}
 }
