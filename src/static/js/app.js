@@ -1861,8 +1861,28 @@ async function renderAdminStorage() {
   const c = $('#content');
   c.innerHTML = '<div class="empty-state">Loading…</div>';
   try {
-    const [info, disks] = await Promise.all([api('/api/admin/storage'), api('/api/admin/disks')]);
+    const [info, disks, drives] = await Promise.all([
+      api('/api/admin/storage'), api('/api/admin/disks'),
+      api('/api/admin/host/drives').catch(() => ({ items: [] })),
+    ]);
     const usedPct = info.total ? Math.min(100, (info.total - info.free) / info.total * 100) : 0;
+    const diskCard = d => {
+      const pct = d.total ? Math.min(100, (d.total - d.free) / d.total * 100) : 0;
+      return `<div class="stat-card disk-card" data-path="${esc(d.path)}">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px">
+          <div style="font-weight:650;font-size:13.5px;word-break:break-all">${esc(d.path)}</div>
+          ${d.in_use ? '<span class="pill editor">in use</span>' : ''}
+        </div>
+        <div class="slabel">${esc(d.source)} · ${esc(d.fs_type)}${d.read_only ? ' · read-only' : ''}</div>
+        <div class="progress" style="margin:10px 0 4px"><div style="width:${pct.toFixed(1)}%"></div></div>
+        <div class="slabel">${fmtSize(d.free)} free of ${fmtSize(d.total)}</div>
+        <div style="display:flex;gap:8px;margin-top:10px;flex-wrap:wrap">
+          <button class="btn use-disk" ${d.read_only ? 'disabled' : ''}>Use this disk</button>
+          ${d.path.startsWith('/drives/') ? `<button class="btn drv-umount" data-n="${esc(d.path.split('/').pop())}">Unmount</button>` : ''}
+        </div>
+      </div>`;
+    };
+    const unattached = (drives.items || []).filter(x => !x.mounted);
     c.innerHTML = `
       <div class="section-title">Current storage location</div>
       <div class="stat-card" style="margin-bottom:6px">
@@ -1881,25 +1901,26 @@ async function renderAdminStorage() {
         </div>
       </div>
       ${info.locked ? `<div class="stat-card" style="color:var(--muted);font-size:13px">
-        Storage path is fixed by the <code>STORAGE_DIR</code> environment variable. Unset it to change the path here.</div>` : `
-      ${['internal', 'external'].map(grp => {
-        const items = (disks.items || []).filter(d => !!d.external === (grp === 'external'));
-        if (!items.length) return '';
-        return `<div class="section-title">${grp === 'external' ? 'External drives' : 'System disk'}</div>
-        <div class="stat-cards">${items.map(d => {
-          const pct = d.total ? Math.min(100, (d.total - d.free) / d.total * 100) : 0;
-          return `<div class="stat-card disk-card" data-path="${esc(d.path)}">
-            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px">
-              <div style="font-weight:650;font-size:13.5px;word-break:break-all">${esc(d.path)}</div>
-              ${d.in_use ? '<span class="pill editor">in use</span>' : ''}
+        Storage path is fixed by the <code>STORAGE_DIR</code> environment variable. Unset it to change the path here.</div>` : ''}
+      ${(() => {
+        const sys = (disks.items || []).filter(d => !d.external);
+        const ext = (disks.items || []).filter(d => d.external);
+        let out = '';
+        if (sys.length) out += `<div class="section-title">System disk</div>
+          <div class="stat-cards">${sys.map(diskCard).join('')}</div>`;
+        if (ext.length || unattached.length) out += `<div class="section-title">External drives</div>
+          ${ext.length ? `<div class="stat-cards">${ext.map(diskCard).join('')}</div>` : ''}
+          ${unattached.length ? `<div class="drive-cards">${unattached.map(x => `<div class="drive-card">
+            <svg viewBox="0 0 24 24" class="dc-icon"><path fill="currentColor" d="M6 2h12l4 6v12a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V8l4-6zm.9 2L4.6 8h14.8l-2.3-4H6.9zM12 11a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7z"/></svg>
+            <div class="dc-meta">
+              <div class="dc-name">${esc(x.name)}${x.model ? ' · ' + esc(x.model) : ''}</div>
+              <div class="slabel">${fmtSize(x.size)} · ${x.external ? 'USB' : 'internal'} · not mounted</div>
             </div>
-            <div class="slabel">${esc(d.source)} · ${esc(d.fs_type)}${d.read_only ? ' · read-only' : ''}</div>
-            <div class="progress" style="margin:10px 0 4px"><div style="width:${pct.toFixed(1)}%"></div></div>
-            <div class="slabel">${fmtSize(d.free)} free of ${fmtSize(d.total)}</div>
-            <button class="btn use-disk" style="margin-top:10px" ${d.read_only ? 'disabled' : ''}>Use this disk</button>
-          </div>`;
-        }).join('')}</div>`;
-      }).join('') || '<div class="stat-card" style="color:var(--muted)">No writable mounts detected</div>'}
+            <div style="display:flex;gap:6px;flex-shrink:0"><button class="btn btn-primary drv-mount" data-n="${esc(x.name)}">Mount</button></div>
+          </div>`).join('')}</div>` : ''}` : '';
+        return out || '<div class="stat-card" style="color:var(--muted)">No writable mounts detected</div>';
+      })()}
+      ${info.locked ? '' : `
       <div class="section-title">Set storage path</div>
       <div class="stat-card">
         <label style="margin-bottom:10px">Storage path
@@ -1913,10 +1934,28 @@ async function renderAdminStorage() {
           <button class="btn" id="st-reset">Reset to default (${esc(info.default_path)})</button>
         </div>
       </div>`}`;
+    $$('.drv-mount', c).forEach(b => b.onclick = async () => {
+      b.disabled = true; b.textContent = 'Mounting…';
+      try {
+        const r = await api('/api/admin/host/drives/mount', { method: 'POST', body: JSON.stringify({ name: b.dataset.n }) });
+        toast(`Mounted at ${r.mount_path}`);
+      } catch (e) { toast(e.message, true); }
+      renderAdminStorage();
+    });
+    $$('.drv-umount', c).forEach(b => b.onclick = async () => {
+      b.disabled = true; b.textContent = '…';
+      try {
+        await api('/api/admin/host/drives/unmount', { method: 'POST', body: JSON.stringify({ name: b.dataset.n }) });
+        toast('Unmounted');
+      } catch (e) { toast(e.message, true); }
+      renderAdminStorage();
+    });
     $$('.use-disk', c).forEach(b => b.onclick = () => {
+      const inp = $('#st-path', c);
+      if (!inp) return;
       const p = b.closest('.disk-card').dataset.path;
-      $('#st-path', c).value = (p === '/' ? '' : p.replace(/\/$/, '')) + '/clouddrive-storage';
-      $('#st-path', c).focus();
+      inp.value = (p === '/' ? '' : p.replace(/\/$/, '')) + '/clouddrive-storage';
+      inp.focus();
     });
     const save = async path => {
       const errEl = $('#st-err', c);
