@@ -334,6 +334,9 @@ $('#btn-new').onclick = e => {
     { label: 'Upload files', icon: ICONS.download, fn: () => $('#file-input').click() },
     { label: 'New folder', icon: ICONS.folder, fn: () => newFolderDialog() },
     { label: 'New shared space', icon: ICONS.cloud, fn: () => newSpaceDialog() },
+    { label: 'Download from URL…', icon: ICONS.download, fn: () => downloadFromUrlDialog() },
+    '-',
+    { label: 'Downloads…', icon: ICONS.download, fn: () => downloadsPanel() },
   ]);
 };
 
@@ -901,6 +904,86 @@ function newFolderDialog() {
   });
 }
 
+/* ---------------- remote downloads ---------------- */
+function downloadFromUrlDialog() {
+  const where = state.browseUser ? `@${esc(state.browseUser.username)}'s Drive`
+    : state.breadcrumb.length ? esc(state.breadcrumb[state.breadcrumb.length - 1].name) : 'My Drive';
+  const bd = openModal(`${modalHead('Download from URL')}
+    <div class="modal-body">
+      <label>File link<input id="du-url" type="url" placeholder="https://example.com/file.zip" autocomplete="off"></label>
+      <p style="color:var(--muted);font-size:12.5px;margin:8px 0 0">The file will be fetched in the background and saved to <b>${where}</b>.</p>
+    </div>
+    <div class="modal-foot">
+      <button class="btn modal-x">Cancel</button>
+      <button class="btn btn-primary" id="du-go">Download</button>
+    </div>`);
+  const inp = $('#du-url', bd);
+  inp.focus();
+  const go = async () => {
+    const u = inp.value.trim();
+    if (!u) return;
+    try {
+      await api('/api/downloads', { method: 'POST', body: JSON.stringify({ url: u, parent_id: state.folderId }) });
+      bd.close();
+      downloadsPanel();
+    } catch (err) { toast(err.message, true); }
+  };
+  $('#du-go', bd).onclick = go;
+  inp.onkeydown = e => { if (e.key === 'Enter') go(); };
+}
+
+async function downloadsPanel() {
+  const bd = openModal(`${modalHead('Downloads')}
+    <div class="modal-body"><div id="dl-list" style="max-height:60vh;overflow-y:auto"><p style="color:var(--muted)">Loading…</p></div></div>`,
+    { width: 560 });
+
+  async function refresh() {
+    let d;
+    try { d = await api('/api/downloads'); } catch { return; }
+    if (!bd.isConnected) return; // modal was closed
+    const list = $('#dl-list', bd);
+    if (!d.items.length) {
+      list.innerHTML = '<p style="color:var(--muted);font-size:13px">No downloads yet — use + New → Download from URL.</p>';
+      return;
+    }
+    list.innerHTML = d.items.map(x => {
+      const pct = x.total_bytes > 0 ? Math.min(100, Math.round(x.downloaded_bytes * 100 / x.total_bytes)) : null;
+      const sizeStr = x.total_bytes > 0
+        ? `${fmtSize(x.downloaded_bytes)} / ${fmtSize(x.total_bytes)}`
+        : fmtSize(x.downloaded_bytes);
+      const status = { queued: 'Queued', running: `Downloading…${pct != null ? ' ' + pct + '%' : ''}`,
+        done: 'Done', error: 'Failed', cancelled: 'Cancelled' }[x.status] || x.status;
+      const pillCls = { queued: 'viewer', running: 'editor', done: 'editor', error: 'admin', cancelled: 'viewer' }[x.status];
+      return `<div class="dl-row" data-id="${x.id}">
+        <div class="dl-meta">
+          <div class="dl-name">${esc(x.filename || x.url)}</div>
+          <div style="font-size:11.5px;color:var(--muted)">${esc(x.status === 'error' ? (x.error || 'failed') : sizeStr)}</div>
+        </div>
+        ${x.status === 'running' ? `<div class="progress dl-progress"><div style="width:${pct ?? 0}%"></div></div>` : ''}
+        <span class="pill ${pillCls}">${esc(status)}</span>
+        ${x.status === 'done' && x.file_id ? `<button class="icon-btn dl-open" title="Open">${ICONS.eye}</button>` : ''}
+        <button class="icon-btn dl-act" title="${x.status === 'queued' || x.status === 'running' ? 'Cancel' : 'Remove'}">${ICONS.trash}</button>
+      </div>`;
+    }).join('');
+    $$('.dl-row', list).forEach(row => {
+      const x = d.items.find(i => i.id === +row.dataset.id);
+      $('.dl-act', row).onclick = async () => {
+        try {
+          await api(`/api/downloads/${x.id}`, { method: 'DELETE' });
+          refresh();
+        } catch (err) { toast(err.message, true); }
+      };
+      const openBtn = $('.dl-open', row);
+      if (openBtn) openBtn.onclick = () => { bd.close(); previewFile({ id: x.file_id, name: x.filename }); };
+    });
+  }
+  refresh();
+  const t = setInterval(() => {
+    if (!bd.isConnected) { clearInterval(t); return; }
+    refresh();
+  }, 1500);
+}
+
 // drag & drop
 let dragDepth = 0;
 document.addEventListener('dragenter', e => {
@@ -1188,6 +1271,10 @@ async function renderAdminUsers() {
         <input type="checkbox" id="au-reg" ${cfg.registration_enabled ? 'checked' : ''}>
         Allow public sign-up — visitors can create their own account from the sign-in page
       </label>
+      <label style="display:flex;align-items:center;gap:8px;font-size:13.5px;margin-bottom:14px">
+        Max concurrent downloads
+        <input type="number" id="au-dlim" min="1" max="50" value="${cfg.download_limit}" style="width:64px">
+      </label>
       <div class="admin-table">
         <div class="admin-row head"><span></span><span>User</span><span>Username</span><span>Role</span><span>Storage</span><span>Joined</span><span></span></div>
         ${users.map(u => `<div class="admin-row" data-id="${u.id}">
@@ -1206,6 +1293,13 @@ async function renderAdminUsers() {
         await api('/api/admin/settings', { method: 'PUT', body: JSON.stringify({ registration_enabled: e.target.checked }) });
         toast(`Public sign-up ${e.target.checked ? 'enabled' : 'disabled'}`);
       } catch (err) { toast(err.message, true); e.target.checked = !e.target.checked; }
+    };
+    $('#au-dlim', c).onchange = async e => {
+      try {
+        const d = await api('/api/admin/settings', { method: 'PUT', body: JSON.stringify({ download_limit: +e.target.value }) });
+        e.target.value = d.download_limit;
+        toast(`Download limit set to ${d.download_limit}`);
+      } catch (err) { toast(err.message, true); }
     };
     $$('.admin-row[data-id]', c).forEach(row => {
       const u = users.find(x => x.id === +row.dataset.id);

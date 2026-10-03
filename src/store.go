@@ -10,6 +10,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -137,6 +138,30 @@ func (s *Store) SetRegistrationEnabled(on bool) error {
 	}
 	_, err := s.db.Exec(`INSERT INTO settings (key, value) VALUES ('registration_enabled', $1)
 		ON CONFLICT (key) DO UPDATE SET value=excluded.value`, v)
+	return err
+}
+
+// DownloadLimit is the global cap on concurrent remote downloads (default 3).
+func (s *Store) DownloadLimit() int {
+	v := ""
+	s.db.QueryRow(`SELECT value FROM settings WHERE key='download_limit'`).Scan(&v)
+	n, err := strconv.Atoi(v)
+	if err != nil || n < 1 {
+		return 3
+	}
+	return n
+}
+
+// SetDownloadLimit updates the global concurrent download cap (clamped 1–50).
+func (s *Store) SetDownloadLimit(n int) error {
+	if n < 1 {
+		n = 1
+	}
+	if n > 50 {
+		n = 50
+	}
+	_, err := s.db.Exec(`INSERT INTO settings (key, value) VALUES ('download_limit', $1)
+		ON CONFLICT (key) DO UPDATE SET value=excluded.value`, strconv.Itoa(n))
 	return err
 }
 
@@ -296,6 +321,21 @@ func (s *Store) migrate() error {
 	CREATE UNIQUE INDEX IF NOT EXISTS idx_shares_everyone ON shares(file_id) WHERE grantee_id IS NULL;
 	-- pending-approval accounts (self-registered users)
 	ALTER TABLE users ADD COLUMN IF NOT EXISTS status TEXT NOT NULL DEFAULT 'active';
+	CREATE TABLE IF NOT EXISTS downloads (
+		id BIGSERIAL PRIMARY KEY,
+		owner_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+		parent_id BIGINT REFERENCES files(id) ON DELETE SET NULL,
+		url TEXT NOT NULL,
+		filename TEXT NOT NULL DEFAULT '',
+		status TEXT NOT NULL DEFAULT 'queued',
+		total_bytes BIGINT NOT NULL DEFAULT 0,
+		downloaded_bytes BIGINT NOT NULL DEFAULT 0,
+		error TEXT NOT NULL DEFAULT '',
+		file_id BIGINT,
+		created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+		updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+	);
+	CREATE INDEX IF NOT EXISTS idx_downloads_owner ON downloads(owner_id);
 	`
 	_, err := s.db.Exec(schema)
 	return err

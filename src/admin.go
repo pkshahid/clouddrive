@@ -163,13 +163,17 @@ func (s *Server) handleAdminUserFiles(w http.ResponseWriter, r *http.Request) {
 
 // GET /api/admin/settings — global feature flags
 func (s *Server) handleAdminSettings(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, 200, map[string]bool{"registration_enabled": s.store.RegistrationEnabled()})
+	writeJSON(w, 200, map[string]any{
+		"registration_enabled": s.store.RegistrationEnabled(),
+		"download_limit":       s.store.DownloadLimit(),
+	})
 }
 
-// PUT /api/admin/settings {registration_enabled}
+// PUT /api/admin/settings {registration_enabled?, download_limit?}
 func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		RegistrationEnabled *bool `json:"registration_enabled"`
+		DownloadLimit       *int  `json:"download_limit"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
 		writeErr(w, 400, "bad request")
@@ -181,7 +185,16 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	writeJSON(w, 200, map[string]bool{"registration_enabled": s.store.RegistrationEnabled()})
+	if in.DownloadLimit != nil {
+		if err := s.store.SetDownloadLimit(*in.DownloadLimit); err != nil {
+			writeErr(w, 500, "failed")
+			return
+		}
+	}
+	writeJSON(w, 200, map[string]any{
+		"registration_enabled": s.store.RegistrationEnabled(),
+		"download_limit":       s.store.DownloadLimit(),
+	})
 }
 
 // GET /api/admin/stats
