@@ -42,6 +42,17 @@ func resolveUnder(root, p string) (string, error) {
 	return full, nil
 }
 
+// resolveHost maps the client path to a real path. Paths under /drives are
+// container-local mounts of host block devices (see drives.go); everything
+// else resolves under the read-only /host bind.
+func resolveHost(p string) (string, error) {
+	p = filepath.Clean("/" + p)
+	if p == "/drives" || strings.HasPrefix(p, "/drives/") {
+		return resolveUnder("/drives", strings.TrimPrefix(p, "/drives"))
+	}
+	return resolveUnder(hostRoot(), p)
+}
+
 type hostEntry struct {
 	Name     string `json:"name"`
 	Dir      bool   `json:"dir"`
@@ -55,7 +66,10 @@ type hostEntry struct {
 func (s *Server) handleHostList(w http.ResponseWriter, r *http.Request) {
 	root := hostRoot()
 	rel := filepath.Clean("/" + r.URL.Query().Get("path"))
-	full, err := resolveUnder(root, rel)
+	if strings.HasPrefix(rel, "/drives") {
+		os.MkdirAll("/drives", 0o755)
+	}
+	full, err := resolveHost(rel)
 	if err != nil {
 		writeErr(w, 403, err.Error())
 		return
@@ -64,6 +78,10 @@ func (s *Server) handleHostList(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		writeErr(w, 400, "cannot read directory")
 		return
+	}
+	// /drives listings show container-local mounts; everything else is under root
+	if strings.HasPrefix(rel, "/drives") {
+		root = "/drives"
 	}
 	// mount points visible inside the root (host drives, bind mounts)
 	mounts := map[string]bool{}
@@ -108,7 +126,7 @@ func (s *Server) handleHostList(w http.ResponseWriter, r *http.Request) {
 
 // serveHostFile serves a single host file; download=true forces attachment.
 func (s *Server) serveHostFile(w http.ResponseWriter, r *http.Request, download bool) {
-	full, err := resolveUnder(hostRoot(), r.URL.Query().Get("path"))
+	full, err := resolveHost(r.URL.Query().Get("path"))
 	if err != nil {
 		writeErr(w, 403, err.Error())
 		return

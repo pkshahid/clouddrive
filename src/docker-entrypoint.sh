@@ -7,8 +7,8 @@ DATADIR="${DATADIR:-/data}"
 DB_NAME="${POSTGRES_DB:-clouddrive}"
 DB_USER="${POSTGRES_USER:-clouddrive}"
 
-mkdir -p "$PGDATA" "$DATADIR/storage" /run/postgresql
-chown -R postgres:postgres "$PGDATA" "$DATADIR" /run/postgresql
+mkdir -p "$PGDATA" "$DATADIR/storage" /run/postgresql /drives
+chown -R postgres:postgres "$PGDATA" "$DATADIR" /run/postgresql /drives
 # /data is the app volume — let the app create storage dirs at its top level too
 chown postgres:postgres /data 2>/dev/null || true
 

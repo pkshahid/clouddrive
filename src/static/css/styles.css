@@ -592,3 +592,14 @@ label input, label select { margin-top: 5px; font-weight: 400; color: var(--text
   font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; }
 .pill.developer { background: #f3e8ff; color: #7b3fd4; }
 html[data-theme="dark"] .pill.developer { background: #2b1f4a; color: #b691f0; }
+
+/* ---------------- host external drives ---------------- */
+.drive-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  gap: 10px; margin: 10px 0 14px; }
+.drive-card { display: flex; align-items: center; gap: 12px; padding: 12px 14px;
+  background: var(--panel); border: 1px solid var(--border); border-radius: 12px; }
+.drive-card .dc-icon { width: 28px; height: 28px; color: var(--muted); flex-shrink: 0; }
+.drive-card .dc-meta { flex: 1; min-width: 0; }
+.drive-card .dc-name { font-weight: 600; font-size: 13.5px; overflow: hidden;
+  text-overflow: ellipsis; white-space: nowrap; }
+.drive-card .btn { padding: 6px 12px; font-size: 12.5px; }

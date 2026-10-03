@@ -1959,13 +1959,15 @@ async function renderHost() {
     const d = await api('/api/admin/host?path=' + encodeURIComponent(path));
     state.hostPath = d.path;
     const segs = d.path.split('/').filter(Boolean);
-    let crumbs = `<span class="crumb" data-p="/">${esc(d.root)}</span>`;
+    const rootP = d.root === '/drives' ? '/drives' : '/';
+    let crumbs = `<span class="crumb" data-p="${rootP}">${esc(d.root)}</span>`;
     segs.forEach((s, i) => {
       const p = '/' + segs.slice(0, i + 1).join('/');
       crumbs += `<span class="sep">›</span><span class="crumb${i === segs.length - 1 ? ' current' : ''}" data-p="${esc(p)}">${esc(s)}</span>`;
     });
     const disks = ((await api('/api/admin/disks')).items || [])
       .filter(x => x.path !== d.root && x.path.startsWith(d.root + '/'));
+    const drives = ((await api('/api/admin/host/drives').catch(() => ({ items: [] }))).items || []);
     const rows = d.items.map(h => {
       const p = (d.path === '/' ? '' : d.path) + '/' + h.name;
       const f = { name: h.name, is_folder: h.dir, mime_type: h.mime_type || '' };
@@ -1987,6 +1989,21 @@ async function renderHost() {
         <span class="breadcrumbs" style="flex:1">${crumbs}</span>
         <button class="icon-btn" id="h-up" title="Up" ${d.path === '/' ? 'disabled' : ''}>${ICONS.chevL}</button>
       </div>
+      ${drives.length ? `<div class="drive-cards">${drives.map(x => {
+        const status = x.host_path ? `mounted on host` : x.mount_path ? 'mounted' : 'not mounted';
+        const open = p => `<button class="btn drv-open" data-p="${esc(p)}">Open</button>`;
+        const btns = x.mount_path ? open(x.mount_path) + `<button class="btn drv-umount" data-n="${esc(x.name)}">Unmount</button>`
+          : x.host_path ? open(x.host_path)
+          : `<button class="btn btn-primary drv-mount" data-n="${esc(x.name)}">Mount</button>`;
+        return `<div class="drive-card">
+          <svg viewBox="0 0 24 24" class="dc-icon"><path fill="currentColor" d="M6 2h12l4 6v12a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V8l4-6zm.9 2L4.6 8h14.8l-2.3-4H6.9zM12 11a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7z"/></svg>
+          <div class="dc-meta">
+            <div class="dc-name">${esc(x.name)}${x.model ? ' · ' + esc(x.model) : ''}</div>
+            <div class="slabel">${fmtSize(x.size)} · ${x.external ? 'USB' : 'internal'} · ${status}</div>
+          </div>
+          <div style="display:flex;gap:6px;flex-shrink:0">${btns}</div>
+        </div>`;
+      }).join('')}</div>` : ''}
       ${disks.length ? `<div class="host-drives">${disks.map(x => {
         const rel = x.path.slice(d.root.length) || '/';
         return `<button class="btn host-drive" data-p="${esc(rel)}" title="${esc(x.source)} · ${esc(x.fs_type)}">
@@ -2001,6 +2018,21 @@ async function renderHost() {
       <p class="slabel" style="margin-top:10px">Read-only browse of the host filesystem mounted at ${esc(d.root)}</p>`;
     $$('.crumb', c).forEach(el => el.onclick = () => { state.hostPath = el.dataset.p; renderHost(); });
     $$('.host-drive', c).forEach(b => b.onclick = () => { state.hostPath = b.dataset.p; renderHost(); });
+    $$('.drv-open', c).forEach(b => b.onclick = () => { state.hostPath = b.dataset.p; renderHost(); });
+    $$('.drv-mount', c).forEach(b => b.onclick = async () => {
+      b.disabled = true; b.textContent = 'Mounting…';
+      try {
+        const r = await api('/api/admin/host/drives/mount', { method: 'POST', body: JSON.stringify({ name: b.dataset.n }) });
+        toast(`Mounted at ${r.mount_path}`);
+        state.hostPath = r.mount_path;
+      } catch (e) { toast(e.message, true); b.disabled = false; b.textContent = 'Mount'; }
+      renderHost();
+    });
+    $$('.drv-umount', c).forEach(b => b.onclick = async () => {
+      await api('/api/admin/host/drives/unmount', { method: 'POST', body: JSON.stringify({ name: b.dataset.n }) });
+      toast('Unmounted');
+      renderHost();
+    });
     $('#h-up', c).onclick = () => { state.hostPath = d.parent; renderHost(); };
     $$('.file-row[data-p]', c).forEach(row => {
       const p = row.dataset.p;

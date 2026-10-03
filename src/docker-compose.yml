@@ -23,6 +23,27 @@ services:
         read_only: true
         bind:
           propagation: rslave
+    # External-drive mounting (Admin → Host files): SYS_ADMIN lets the app
+    # mount host block devices read-only under /drives; cgroup rules + mknod
+    # give it access to USB/SATA/NVMe/MMC disks; /dev/fuse for NTFS drives.
+    cap_add:
+      - SYS_ADMIN
+    # docker-default AppArmor denies mknod/mount even with SYS_ADMIN
+    security_opt:
+      - apparmor=unconfined
+    devices:
+      - /dev/fuse
+    device_cgroup_rules:
+      - 'b 8:* rwm'      # SCSI/SATA/USB sd* disks
+      - 'b 65:* rwm'     # sd* disks 17-32
+      - 'b 66:* rwm'
+      - 'b 67:* rwm'
+      - 'b 68:* rwm'
+      - 'b 69:* rwm'
+      - 'b 70:* rwm'
+      - 'b 71:* rwm'
+      - 'b 179:* rwm'    # MMC/SD cards
+      - 'b 259:* rwm'    # NVMe
 
 volumes:
   clouddrive-data:
