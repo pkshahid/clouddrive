@@ -106,6 +106,7 @@ function fileIcon(f) {
 
 /* ---------------- modal ---------------- */
 function openModal(html, opts = {}) {
+  closeSidebar(); // dialogs must never sit under the mobile drawer
   const root = $('#modal-root');
   const bd = document.createElement('div');
   bd.className = 'modal-backdrop';
@@ -159,12 +160,13 @@ function ctxMenu(x, y, entries) {
       : `<button data-i="${i}" class="${e.danger ? 'danger' : ''}">${e.icon || ''}${esc(e.label)}</button>`).join('');
   $('#ctx-root').appendChild(ctxEl);
   const r = ctxEl.getBoundingClientRect();
-  ctxEl.style.left = Math.min(x, innerWidth - r.width - 8) + 'px';
-  ctxEl.style.top = Math.min(y, innerHeight - r.height - 8) + 'px';
+  ctxEl.style.left = Math.max(8, Math.min(x, innerWidth - r.width - 8)) + 'px';
+  ctxEl.style.top = Math.max(8, Math.min(y, innerHeight - r.height - 8)) + 'px';
   $$('button', ctxEl).forEach(b => b.onclick = ev => {
     ev.stopPropagation();
     const e = entries[+b.dataset.i];
     closeCtx();
+    closeSidebar();
     e.fn && e.fn();
   });
   ctxEl.addEventListener('click', e => e.stopPropagation());
