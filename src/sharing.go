@@ -209,7 +209,7 @@ func (s *Server) handleMyLinks(w http.ResponseWriter, r *http.Request) {
 	rows, err := s.store.db.Query(`
 		SELECT l.id, l.token, l.file_id, l.owner_id, l.permission, l.expires_at, l.created_at, f.name, f.is_folder
 		FROM links l JOIN files f ON f.id = l.file_id
-		WHERE l.owner_id=? ORDER BY l.id DESC`, u.ID)
+		WHERE l.owner_id=$1 ORDER BY l.id DESC`, u.ID)
 	if err != nil {
 		writeErr(w, 500, "failed")
 		return
