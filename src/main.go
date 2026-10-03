@@ -136,6 +136,8 @@ func main() {
 	mux.HandleFunc("GET /api/admin/host/stream", s.requireAdmin(s.handleHostStream))
 	mux.HandleFunc("GET /api/admin/host/download", s.requireAdmin(s.handleHostDownload))
 	mux.HandleFunc("POST /api/admin/host/import", s.requireAdmin(s.handleHostImport))
+	mux.HandleFunc("GET /api/admin/host/import/{id}", s.requireAdmin(s.handleHostImportStatus))
+	mux.HandleFunc("POST /api/admin/host/import/{id}/cancel", s.requireAdmin(s.handleHostImportCancel))
 	mux.HandleFunc("GET /api/admin/host/drives", s.requireAdmin(s.handleHostDrives))
 	mux.HandleFunc("POST /api/admin/host/drives/mount", s.requireAdmin(s.handleHostDriveMount))
 	mux.HandleFunc("POST /api/admin/host/drives/unmount", s.requireAdmin(s.handleHostDriveUnmount))

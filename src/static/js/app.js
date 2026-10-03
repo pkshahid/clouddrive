@@ -2057,13 +2057,52 @@ async function hostImportDialog(srcPath, srcName) {
         body: JSON.stringify({ paths: [srcPath], parent_id: dest }),
       });
       bd.close();
-      toast(`Imported ${d.imported} file(s)${d.failed ? `, ${d.failed} skipped/failed` : ''}`, !!d.failed);
+      trackImport(d.job_id, srcName);
     } catch (e) {
       toast(e.message, true);
       $('#im-go', bd).disabled = false;
     }
   };
   render();
+}
+// floating progress card for a host/drive import job; polls until done
+function trackImport(jobId, label) {
+  let host = $('#imp-cards');
+  if (!host) {
+    host = document.createElement('div');
+    host.id = 'imp-cards';
+    document.body.appendChild(host);
+  }
+  const card = document.createElement('div');
+  card.className = 'imp-card';
+  card.innerHTML = `<div class="up-title" style="display:flex;justify-content:space-between;align-items:center;gap:8px">
+      <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">Copying ${esc(label)}</span>
+      <button class="icon-btn imp-x" title="Cancel" style="flex:none">${ICONS.x}</button></div>
+    <div class="progress"><div style="width:0%"></div></div>
+    <div class="slabel imp-sub" style="margin-top:7px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">Scanning…</div>`;
+  host.appendChild(card);
+  const barEl = $('.progress > div', card), sub = $('.imp-sub', card);
+  $('.imp-x', card).onclick = () =>
+    api(`/api/admin/host/import/${jobId}/cancel`, { method: 'POST' }).catch(() => {});
+  const timer = setInterval(poll, 700);
+  poll();
+  async function poll() {
+    let d;
+    try { d = await api(`/api/admin/host/import/${jobId}`); }
+    catch { clearInterval(timer); card.remove(); return; }
+    if (d.status === 'scanning') { sub.textContent = 'Scanning…'; return; }
+    const pct = d.total_bytes ? Math.min(100, d.done_bytes / d.total_bytes * 100) : 0;
+    barEl.style.width = pct + '%';
+    sub.textContent = `${d.done_items}/${d.total_items} items · ${fmtSize(d.done_bytes)} / ${fmtSize(d.total_bytes)}`
+      + (d.current ? ` · ${d.current}` : '');
+    if (d.status !== 'running') {
+      clearInterval(timer);
+      card.remove();
+      if (d.status === 'cancelled') toast('Import cancelled', true);
+      else toast(`Imported ${d.done_items} item(s)${d.failed ? `, ${d.failed} skipped/failed` : ''}`, !!d.failed);
+      if (state.section === 'drive') loadFolder(state.folderId);
+    }
+  }
 }
 async function renderHost() {
   const c = $('#content');

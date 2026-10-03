@@ -515,6 +515,16 @@ label input, label select { margin-top: 5px; font-weight: 400; color: var(--text
 .progress { height: 6px; background: var(--track); border-radius: 4px; overflow: hidden; }
 .progress > div { height: 100%; background: var(--accent); border-radius: 4px; transition: width .2s; }
 
+/* host/drive import progress cards */
+#imp-cards { position: fixed; bottom: 24px; left: 24px; display: flex; flex-direction: column;
+  gap: 10px; z-index: 250; }
+.imp-card { background: var(--panel); border-radius: 14px; box-shadow: var(--shadow-lg);
+  border: 1px solid var(--border); padding: 14px 18px; width: 320px; }
+@media (max-width: 768px) {
+  #imp-cards { left: 12px; right: 12px; bottom: calc(74px + env(safe-area-inset-bottom)); }
+  .imp-card { width: auto; }
+}
+
 /* ---------- remote downloads ---------- */
 .sec-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin: 0 0 10px; font-size: 13px; color: var(--muted); }
 .sec-head .btn { display: inline-flex; align-items: center; gap: 6px; }

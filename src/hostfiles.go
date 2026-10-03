@@ -6,16 +6,19 @@ package main
 // external drives mounted on the host appear automatically.
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"io"
 	"mime"
 	"net/http"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -190,6 +193,72 @@ func (s *Server) handleHostDownload(w http.ResponseWriter, r *http.Request) {
 // files and folders into the blob store (recursive; sources are read-only
 // mounts so this is copy-only). Destination needs editor+ access; files
 // land owned by the destination folder's owner (same rule as uploads).
+// Runs as a background job — returns {job_id}; poll
+// GET /api/admin/host/import/{id} for progress, POST …/cancel to stop.
+type hostImportJob struct {
+	mu         sync.Mutex
+	status     string // scanning | running | done | cancelled | failed
+	totalItems int
+	doneItems  int
+	totalBytes int64
+	doneBytes  int64
+	failed     int
+	errs       []map[string]string
+	current    string
+	cancel     context.CancelFunc
+	finishedAt time.Time
+}
+
+var hostImportJobs sync.Map // jobID -> *hostImportJob
+
+func (j *hostImportJob) addFail(path, msg string) {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	j.failed++
+	if len(j.errs) < 20 {
+		j.errs = append(j.errs, map[string]string{"path": path, "error": msg})
+	}
+}
+func (j *hostImportJob) set(k func()) { j.mu.Lock(); k(); j.mu.Unlock() }
+
+func (j *hostImportJob) snap() map[string]any {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	return map[string]any{
+		"status": j.status, "total_items": j.totalItems, "done_items": j.doneItems,
+		"total_bytes": j.totalBytes, "done_bytes": j.doneBytes,
+		"current": j.current, "failed": j.failed, "errors": j.errs,
+	}
+}
+
+// copyCtx copies src→dst in 1MB chunks, aborting on ctx cancel and
+// reporting bytes written via onWrite.
+func copyCtx(ctx context.Context, dst, src *os.File, onWrite func(int64)) error {
+	buf := make([]byte, 1<<20)
+	for {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		n, rerr := src.Read(buf)
+		if n > 0 {
+			wn, werr := dst.Write(buf[:n])
+			onWrite(int64(wn))
+			if werr != nil {
+				return werr
+			}
+			if wn != n {
+				return io.ErrShortWrite
+			}
+		}
+		if rerr == io.EOF {
+			return nil
+		}
+		if rerr != nil {
+			return rerr
+		}
+	}
+}
+
 func (s *Server) handleHostImport(w http.ResponseWriter, r *http.Request) {
 	u := userFrom(r)
 	var in struct {
@@ -214,29 +283,109 @@ func (s *Server) handleHostImport(w http.ResponseWriter, r *http.Request) {
 		}
 		ownerID = p.OwnerID
 	}
-
-	var imported int
-	var created []FileItem
-	failures := []map[string]string{}
-	addFail := func(path, msg string) {
-		if len(failures) < 20 {
-			failures = append(failures, map[string]string{"path": path, "error": msg})
+	// sweep finished jobs older than 10min
+	hostImportJobs.Range(func(k, v any) bool {
+		j := v.(*hostImportJob)
+		j.mu.Lock()
+		old := !j.finishedAt.IsZero() && time.Since(j.finishedAt) > 10*time.Minute
+		j.mu.Unlock()
+		if old {
+			hostImportJobs.Delete(k)
 		}
+		return true
+	})
+
+	ctx, cancel := context.WithCancel(context.Background())
+	j := &hostImportJob{status: "scanning", cancel: cancel}
+	id := randToken(12)
+	hostImportJobs.Store(id, j)
+	go s.runHostImport(ctx, j, in.Paths, in.ParentID, ownerID)
+	writeJSON(w, 200, map[string]any{"job_id": id})
+}
+
+func (s *Server) runHostImport(ctx context.Context, j *hostImportJob, paths []string, parent *int64, ownerID int64) {
+	finish := func(status string) {
+		j.set(func() {
+			j.status = status
+			j.current = ""
+			j.finishedAt = time.Now()
+		})
+	}
+
+	// phase 1: resolve + walk sources for totals (items incl. dirs, bytes of files)
+	var roots []string
+	for _, p := range paths {
+		full, err := resolveHost(p)
+		if err != nil {
+			j.addFail(p, err.Error())
+			continue
+		}
+		roots = append(roots, full)
+	}
+	var totalItems int
+	var totalBytes int64
+	for _, root := range roots {
+		filepath.WalkDir(root, func(path string, de os.DirEntry, err error) error {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			if err != nil {
+				j.addFail(path, "walk error: "+err.Error())
+				return nil
+			}
+			// WalkDir uses Lstat — symlinks never recurse; skip them like imp does
+			if de.Type()&os.ModeSymlink != 0 {
+				return nil
+			}
+			totalItems++
+			if !de.IsDir() {
+				if fi, err := de.Info(); err == nil {
+					totalBytes += fi.Size()
+				}
+			}
+			return nil
+		})
+	}
+	j.set(func() { j.totalItems = totalItems; j.totalBytes = totalBytes; j.status = "running" })
+	if ctx.Err() != nil {
+		finish("cancelled")
+		return
 	}
 
 	var imp func(full string, parent *int64) *FileItem
 	imp = func(full string, parent *int64) *FileItem {
-		fi, err := os.Stat(full)
-		if err != nil {
-			addFail(full, "not found")
+		if ctx.Err() != nil {
 			return nil
 		}
+		fi, err := os.Stat(full)
+		if err != nil {
+			j.addFail(full, "not found")
+			return nil
+		}
+		j.set(func() { j.current = fi.Name() })
 		name := s.store.uniqueChildName(ownerID, parent, fi.Name(), fi.IsDir())
 		if !fi.IsDir() {
 			storage := randToken(16)
 			dst := filepath.Join(s.store.StorageDir(), storage)
-			if err := copyFile(full, dst); err != nil {
-				addFail(full, "copy failed: "+err.Error())
+			src, err := os.Open(full)
+			if err != nil {
+				j.addFail(full, "read failed: "+err.Error())
+				return nil
+			}
+			df, err := os.Create(dst)
+			if err != nil {
+				src.Close()
+				j.addFail(full, "copy failed: "+err.Error())
+				return nil
+			}
+			err = copyCtx(ctx, df, src, func(n int64) { j.set(func() { j.doneBytes += n }) })
+			src.Close()
+			df.Close()
+			if err != nil {
+				os.Remove(dst)
+				if ctx.Err() == nil {
+					j.addFail(full, "copy failed: "+err.Error())
+				}
 				return nil
 			}
 			mt := mime.TypeByExtension(strings.ToLower(filepath.Ext(name)))
@@ -256,26 +405,29 @@ func (s *Server) handleHostImport(w http.ResponseWriter, r *http.Request) {
 			nf, err := s.store.CreateFile(ownerID, parent, name, mt, fi.Size(), storage)
 			if err != nil {
 				os.Remove(dst)
-				addFail(full, "save failed: "+err.Error())
+				j.addFail(full, "save failed: "+err.Error())
 				return nil
 			}
-			imported++
+			j.set(func() { j.doneItems++ })
 			return nf
 		}
 		nf, err := s.store.CreateFolder(ownerID, parent, name)
 		if err != nil {
-			addFail(full, "create folder failed: "+err.Error())
+			j.addFail(full, "create folder failed: "+err.Error())
 			return nil
 		}
-		imported++
+		j.set(func() { j.doneItems++ })
 		kids, err := os.ReadDir(full)
 		if err != nil {
-			addFail(full, "cannot read directory")
+			j.addFail(full, "cannot read directory")
 			return nf
 		}
 		for _, k := range kids {
+			if ctx.Err() != nil {
+				return nf
+			}
 			if k.Type()&os.ModeSymlink != 0 {
-				addFail(filepath.Join(full, k.Name()), "symlink skipped")
+				j.addFail(filepath.Join(full, k.Name()), "symlink skipped")
 				continue
 			}
 			imp(filepath.Join(full, k.Name()), &nf.ID)
@@ -283,20 +435,34 @@ func (s *Server) handleHostImport(w http.ResponseWriter, r *http.Request) {
 		return nf
 	}
 
-	for _, p := range in.Paths {
-		full, err := resolveHost(p)
-		if err != nil {
-			addFail(p, err.Error())
-			continue
+	for _, full := range roots {
+		if ctx.Err() != nil {
+			break
 		}
-		if nf := imp(full, in.ParentID); nf != nil {
-			created = append(created, *nf)
-		}
+		imp(full, parent)
 	}
-	writeJSON(w, 200, map[string]any{
-		"imported": imported,
-		"failed":   len(failures),
-		"errors":   failures,
-		"items":    created,
-	})
+	if ctx.Err() != nil {
+		finish("cancelled")
+	} else {
+		finish("done")
+	}
+}
+
+func (s *Server) handleHostImportStatus(w http.ResponseWriter, r *http.Request) {
+	v, ok := hostImportJobs.Load(r.PathValue("id"))
+	if !ok {
+		writeErr(w, 404, "job not found")
+		return
+	}
+	writeJSON(w, 200, v.(*hostImportJob).snap())
+}
+
+func (s *Server) handleHostImportCancel(w http.ResponseWriter, r *http.Request) {
+	v, ok := hostImportJobs.Load(r.PathValue("id"))
+	if !ok {
+		writeErr(w, 404, "job not found")
+		return
+	}
+	v.(*hostImportJob).cancel()
+	writeJSON(w, 200, map[string]bool{"ok": true})
 }
