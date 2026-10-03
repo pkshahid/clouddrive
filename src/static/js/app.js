@@ -22,6 +22,23 @@ const state = {
 function esc(s) {
   return String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 }
+// clipboard.writeText only exists in secure contexts (https/localhost) —
+// fall back to execCommand('copy') when the app is served over plain http
+function copyText(t, msg = 'Copied') {
+  const legacy = () => {
+    const ta = document.createElement('textarea');
+    ta.value = t;
+    ta.style.cssText = 'position:fixed;opacity:0;top:0';
+    document.body.appendChild(ta);
+    ta.select();
+    try { document.execCommand('copy'); toast(msg); }
+    catch { toast('Copy failed — copy the URL manually', true); }
+    ta.remove();
+  };
+  if (navigator.clipboard?.writeText) {
+    navigator.clipboard.writeText(t).then(() => toast(msg)).catch(legacy);
+  } else legacy();
+}
 function fmtSize(n) {
   if (!n) return '—';
   const u = ['B', 'KB', 'MB', 'GB', 'TB'];
@@ -813,7 +830,7 @@ async function shareDialog(f) {
       </div>`;
     }).join('');
     $$('.lk-copy', list).forEach(b => b.onclick = () => {
-      navigator.clipboard.writeText(b.dataset.url).then(() => toast('Link copied'));
+      copyText(b.dataset.url, 'Link copied');
     });
     $$('.link-row', list).forEach(row => {
       $('.lk-perm', row).onchange = async e => {
@@ -851,7 +868,7 @@ async function shareDialog(f) {
         body: JSON.stringify({ permission: $('#lk-perm', bd).value, expires_hours: +$('#lk-exp', bd).value }),
       });
       const url = `${location.origin}/s/${d.link.token}`;
-      navigator.clipboard.writeText(url).catch(() => {});
+      copyText(url, 'Link copied');
       toast('Link created & copied');
       refreshLinks();
     } catch (err) { toast(err.message, true); }
@@ -1166,7 +1183,7 @@ async function renderCDN() {
       fi.click();
     });
     $('#cdn-copy', c).onclick = () =>
-      navigator.clipboard.writeText(d.base_url + '/cdn/').then(() => toast('CDN URL copied — append a file path to use it'));
+      copyText(d.base_url + '/cdn/', 'CDN URL copied — append a file path to use it');
     const baseBtn = $('#cdn-base', c);
     if (baseBtn) baseBtn.onclick = () =>
       promptModal('CDN base URL', 'Site host / base URL (empty = use request host)', d.site_host || '', async v => {
@@ -1175,7 +1192,7 @@ async function renderCDN() {
         renderCDN();
       });
     $$('.cdn-copy', c).forEach(b => b.onclick = () =>
-      navigator.clipboard.writeText(b.dataset.url).then(() => toast('CDN URL copied')));
+      copyText(b.dataset.url, 'CDN URL copied'));
     $$('.cdn-del', c).forEach(b => b.onclick = async () => {
       const row = b.closest('.file-row');
       const o = items.find(x => x.id === +row.dataset.id);
@@ -1420,7 +1437,7 @@ async function renderMyLinks() {
       }).join('')}</div>`;
     $$('.lk-copy', c).forEach(b => b.onclick = e => {
       e.stopPropagation();
-      navigator.clipboard.writeText(b.dataset.url).then(() => toast('Link copied'));
+      copyText(b.dataset.url, 'Link copied');
     });
     $$('.file-row[data-id]', c).forEach(row => {
       $('.lk-perm', row).onchange = async e => {
