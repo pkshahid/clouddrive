@@ -2,6 +2,8 @@
 
 Google Drive-like file storage app: Go backend (stdlib net/http + PostgreSQL via pgx, bcrypt sessions) serving a static HTML/CSS/JS frontend embedded via go:embed.
 
+**All project files live in `src/` — run every command below from `src/`.**
+
 ## Docker (primary deployment)
 
 Single all-in-one image: PostgreSQL runs inside the container bound to 127.0.0.1
