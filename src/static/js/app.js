@@ -257,25 +257,56 @@ const TITLES = {
   'admin-storage': 'Storage',
 };
 function navigate(section, folderId = null) {
-  state.section = section;
-  state.selected = null;
-  state.browseUser = null;
-  closeSidebar();
-  $$('.nav-item').forEach(n => n.classList.toggle('active', n.dataset.nav === section));
-  const writable = section === 'drive';
-  $('#toolbar').style.display = writable ? 'flex' : 'none';
-  $('#search-box').style.display = writable ? 'flex' : 'none';
-  $('#view-toggle').style.display = ['drive', 'shared'].includes(section) ? 'flex' : 'none';
-  if (section === 'drive') loadFolder(folderId);
-  else if (section === 'shared') renderShared();
-  else if (section === 'spaces') renderSpaces();
-  else if (section === 'gallery') renderGallery();
-  else if (section === 'links') renderMyLinks();
-  else if (section === 'admin-overview') renderAdminOverview();
-  else if (section === 'admin-users') renderAdminUsers();
-  else if (section === 'admin-storage') renderAdminStorage();
-  renderBreadcrumb();
+  applyNav({ s: section, f: folderId, b: null, n: section });
+  if (section !== 'drive') pushNav(); // drive pushes inside loadFolder
 }
+
+// applyNav renders a navigation state without touching history.
+// h = {s: section, f: folderId, b: browseUser|null, n: highlighted nav item}
+function applyNav(h) {
+  state.section = h.s || 'drive';
+  state.selected = null;
+  state.browseUser = h.b || null;
+  closeSidebar();
+  $$('.nav-item').forEach(n => n.classList.toggle('active', n.dataset.nav === h.n));
+  const sec = state.section;
+  $('#toolbar').style.display = sec === 'drive' ? 'flex' : 'none';
+  $('#search-box').style.display = sec === 'drive' ? 'flex' : 'none';
+  $('#view-toggle').style.display = ['drive', 'shared'].includes(sec) ? 'flex' : 'none';
+  if (sec === 'drive') loadFolder(h.f ?? null);
+  else if (sec === 'shared') renderShared();
+  else if (sec === 'spaces') renderSpaces();
+  else if (sec === 'gallery') renderGallery();
+  else if (sec === 'links') renderMyLinks();
+  else if (sec === 'admin-overview') renderAdminOverview();
+  else if (sec === 'admin-users') renderAdminUsers();
+  else if (sec === 'admin-storage') renderAdminStorage();
+  if (sec !== 'drive') renderBreadcrumb();
+}
+
+/* ---------------- browser history ---------------- */
+function navSnapshot() {
+  const navEl = $('.nav-item.active');
+  return {
+    s: state.section,
+    f: state.section === 'drive' ? state.folderId ?? null : null,
+    b: state.browseUser,
+    n: navEl ? navEl.dataset.nav : null,
+  };
+}
+function pushNav() {
+  const ns = navSnapshot();
+  const cur = history.state;
+  const same = cur && cur.s === ns.s && cur.f === ns.f && cur.n === ns.n &&
+    (cur.b?.id || null) === (ns.b?.id || null);
+  // identical state (e.g. refresh after an edit) → replace, don't stack dupes
+  (same ? history.replaceState : history.pushState).call(history, ns, '');
+}
+window.addEventListener('popstate', e => {
+  if (!state.user) return; // on the login page — nothing to restore
+  const h = e.state;
+  applyNav(h && h.s ? h : { s: 'drive', f: null, b: null, n: 'drive' });
+});
 $$('.nav-item').forEach(n => n.onclick = () => navigate(n.dataset.nav));
 function openSidebar() {
   $('.sidebar').classList.add('open');
@@ -304,13 +335,7 @@ function filesBase() {
 
 // admin: browse & manage another user's drive contents
 function browseUserFiles(u) {
-  state.browseUser = u;
-  state.section = 'drive';
-  $$('.nav-item').forEach(n => n.classList.remove('active'));
-  $('#toolbar').style.display = 'flex';
-  $('#search-box').style.display = 'flex';
-  $('#view-toggle').style.display = 'flex';
-  loadFolder(null);
+  applyNav({ s: 'drive', f: null, b: u, n: null }); // loadFolder pushes history
 }
 
 async function loadFolder(folderId) {
@@ -336,6 +361,7 @@ async function loadFolder(folderId) {
     }
     $('#btn-upload').disabled = !['owner', 'editor'].includes(state.folderPerm);
     $('#btn-folder').disabled = !['owner', 'editor'].includes(state.folderPerm);
+    pushNav();
   } catch (err) {
     c.innerHTML = `<div class="empty-state"><h3>${esc(err.message)}</h3></div>`;
   }
@@ -951,12 +977,7 @@ async function renderShared() {
 }
 async function openShared(sh) {
   if (sh.file_is_folder) {
-    state.browseUser = null;
-    state.section = 'drive';
-    $('#toolbar').style.display = 'flex';
-    $$('.nav-item').forEach(n => n.classList.remove('active'));
-    $('[data-nav="shared"]').classList.add('active');
-    await loadFolder(sh.file_id);
+    applyNav({ s: 'drive', f: sh.file_id, b: null, n: 'shared' }); // keeps 'Shared' highlighted
   } else {
     previewFile({ id: sh.file_id, name: sh.file_name, mime_type: sh.file_mime });
   }
@@ -1010,14 +1031,7 @@ async function renderSpaces() {
   }
 }
 async function openSpace(sp) {
-  state.browseUser = null;
-  state.section = 'drive';
-  $('#toolbar').style.display = 'flex';
-  $('#search-box').style.display = 'flex';
-  $('#view-toggle').style.display = 'flex';
-  $$('.nav-item').forEach(n => n.classList.remove('active'));
-  $('[data-nav="spaces"]').classList.add('active');
-  await loadFolder(sp.id);
+  applyNav({ s: 'drive', f: sp.id, b: null, n: 'spaces' }); // keeps 'Spaces' highlighted
 }
 function newSpaceDialog() {
   const bd = openModal(`${modalHead('New shared space')}
@@ -1369,6 +1383,7 @@ async function renderAdminStorage() {
     const d = await api('/api/me');
     state.user = d.user;
     showApp();
+    history.replaceState(navSnapshot(), ''); // mark the landing entry
   } catch {
     showLogin();
   }
