@@ -305,7 +305,8 @@ $('#btn-account').onclick = e => {
     { label: state.theme === 'dark' ? 'Light mode' : 'Dark mode',
       icon: state.theme === 'dark' ? ICONS.sun : ICONS.moon, fn: toggleTheme },
     '-',
-    { label: 'Sign out', icon: ICONS.logout, danger: true, fn: doLogout },
+    { label: 'Sign out', icon: ICONS.logout, danger: true,
+      fn: () => confirmModal('Sign out', `Sign out of @${u.username}?`, doLogout, false) },
   ]);
 };
 
