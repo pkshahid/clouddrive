@@ -331,9 +331,9 @@ $('#btn-account').onclick = e => {
 /* ---------------- navigation ---------------- */
 const TITLES = {
   drive: 'My Drive', shared: 'Shared with me', spaces: 'Shared Spaces', gallery: 'Gallery',
-  links: 'My Links', downloads: 'Downloads', cdn: 'CDN',
+  links: 'My Links', downloads: 'Downloads', cdn: 'CDN', keys: 'API keys',
   'admin-overview': 'Overview', 'admin-users': 'Users',
-  'admin-storage': 'Storage', 'admin-host': 'Host files',
+  'admin-storage': 'Storage', 'admin-host': 'Host files', 'admin-api': 'API keys',
 };
 function navigate(section, folderId = null) {
   applyNav({ s: section, f: folderId, b: null, n: section });
@@ -360,6 +360,8 @@ function applyNav(h) {
   else if (sec === 'links') renderMyLinks();
   else if (sec === 'downloads') renderDownloads();
   else if (sec === 'cdn') renderCDN();
+  else if (sec === 'keys') renderAPIKeys();
+  else if (sec === 'admin-api') renderAdminAPIKeys();
   else if (sec === 'admin-overview') renderAdminOverview();
   else if (sec === 'admin-users') renderAdminUsers();
   else if (sec === 'admin-storage') renderAdminStorage();
@@ -1200,6 +1202,177 @@ async function renderCDN() {
         await api(`/api/cdn/${o.id}`, { method: 'DELETE' });
         toast('Deleted');
         renderCDN();
+      });
+    });
+  } catch (err) {
+    c.innerHTML = `<div class="empty-state"><h3>${esc(err.message)}</h3></div>`;
+  }
+}
+
+/* ---------------- API keys (integrations) ---------------- */
+const SCOPE_DESC = {
+  read: 'list folders, read file info, download',
+  write: 'upload, create folders, rename, move, copy, zip',
+  delete: 'trash files & folders',
+};
+const scopePills = s => (s || '').split(',').map(x => `<span class="pill">${esc(x)}</span>`).join(' ');
+
+async function renderAPIKeys() {
+  const c = $('#content');
+  c.innerHTML = '<div class="empty-state">Loading…</div>';
+  try {
+    const d = await api('/api/keys');
+    const items = d.items || [];
+    c.innerHTML = `
+      <div class="sec-head">
+        <span style="min-width:0">Endpoint: <code style="word-break:break-all">${esc(d.endpoint)}</code>
+          <span class="slabel">(Bearer auth)</span></span>
+        <span style="display:flex;gap:8px">
+          <button class="btn" id="api-copy" title="Copy API endpoint">${ICONS.copy} Copy endpoint</button>
+          <button class="btn btn-primary" id="api-new">${ICONS.upload} New API key</button>
+        </span>
+      </div>
+      ${items.length ? `<div class="file-table">
+        <div class="file-row head" style="grid-template-columns:1.1fr 1.2fr 1.4fr 80px 110px 110px 100px">
+          <span>Name</span><span>Key</span><span>Scopes</span><span>Status</span><span>Last used</span><span>Created</span><span></span></div>
+        ${items.map(k => `<div class="file-row" data-id="${k.id}" style="grid-template-columns:1.1fr 1.2fr 1.4fr 80px 110px 110px 100px">
+          <span class="fname" title="${esc(k.name || 'Unnamed')}">${esc(k.name || 'Unnamed')}</span>
+          <span class="fcell" style="font-family:monospace">${esc(k.prefix)}…</span>
+          <span class="fcell">${scopePills(k.scopes)}</span>
+          <span class="fcell">${k.revoked ? '<span class="pill" style="color:var(--red)">revoked</span>' : '<span class="pill" style="color:var(--green,#22a06b)">active</span>'}</span>
+          <span class="fcell">${k.last_used_at ? fmtDate(k.last_used_at) : 'never'}</span>
+          <span class="fcell">${fmtDate(k.created_at)}</span>
+          <span style="display:flex;gap:2px">
+            <button class="icon-btn api-edit" title="Edit name / scopes">${ICONS.rename}</button>
+            <button class="icon-btn api-rev" title="${k.revoked ? 'Re-enable' : 'Revoke'}">${k.revoked ? ICONS.retry : ICONS.stop}</button>
+            <button class="icon-btn api-del" title="Delete">${ICONS.trash}</button>
+          </span>
+        </div>`).join('')}
+      </div>` : `<div class="empty-state">${ICONS.link}<h3>No API keys</h3>
+        <p>Create a key to integrate scripts and apps with your drive</p>
+        <button class="btn btn-primary" id="api-new2">${ICONS.upload} New API key</button></div>`}
+      <div class="api-doc">
+        <h3 style="margin:0 0 6px">Using the API</h3>
+        <p class="slabel" style="margin:0 0 10px">Send <code>Authorization: Bearer cdk_…</code> (or header <code>X-Api-Key</code>) on every request. A key acts as you, limited to its scopes.</p>
+        <pre># List files in a folder (omit parent for root)
+curl -H "Authorization: Bearer cdk_…" "${d.endpoint}/files?parent=ID"
+
+# Upload — multipart form or a raw request body
+curl -F "files=@photo.jpg" -F "parent=ID" -H "Authorization: Bearer cdk_…" "${d.endpoint}/files/upload"
+curl -T photo.jpg -H "Authorization: Bearer cdk_…" "${d.endpoint}/files/upload?name=photo.jpg&parent=ID"
+
+# Download a file
+curl -L -H "Authorization: Bearer cdk_…" "${d.endpoint}/files/ID/download" -o photo.jpg
+
+# More: GET /me · GET /files/{id} · GET /files/{id}/info   [read]
+# POST /folders {name,parent_id} · PATCH /files/{id} · POST /files/{id}/copy|zip   [write]
+# DELETE /files/{id}   [delete]</pre>
+      </div>`;
+    $('#api-copy', c).onclick = () => copyText(d.endpoint, 'API endpoint copied');
+    $$('#api-new, #api-new2', c).forEach(b => b.onclick = () => apiKeyDialog(null));
+    $$('.api-edit', c).forEach(b => b.onclick = () =>
+      apiKeyDialog(items.find(x => x.id === +b.closest('.file-row').dataset.id)));
+    $$('.api-rev', c).forEach(b => b.onclick = async () => {
+      const k = items.find(x => x.id === +b.closest('.file-row').dataset.id);
+      await api(`/api/keys/${k.id}`, { method: 'PATCH', body: JSON.stringify({ revoked: !k.revoked }) });
+      toast(k.revoked ? 'Key re-enabled' : 'Key revoked');
+      renderAPIKeys();
+    });
+    $$('.api-del', c).forEach(b => b.onclick = async () => {
+      const k = items.find(x => x.id === +b.closest('.file-row').dataset.id);
+      confirmModal('Delete API key', `Delete "${k.name || k.prefix}"? Apps using it will lose access immediately.`, async () => {
+        await api(`/api/keys/${k.id}`, { method: 'DELETE' });
+        toast('Key deleted');
+        renderAPIKeys();
+      });
+    });
+  } catch (err) {
+    c.innerHTML = `<div class="empty-state"><h3>${esc(err.message)}</h3></div>`;
+  }
+}
+
+function apiKeyDialog(k) {
+  const on = k ? k.scopes.split(',') : ['read'];
+  const bd = openModal(`${modalHead(k ? 'Edit API key' : 'New API key')}
+    <div class="modal-body">
+      <label>Name — what uses this key (e.g. "backup script")
+        <input id="k-name" type="text" value="${esc(k ? k.name : '')}" placeholder="My integration"></label>
+      <div style="font-weight:600;font-size:13px;margin:14px 0 4px">Permissions</div>
+      ${Object.entries(SCOPE_DESC).map(([s, d]) => `
+        <label class="scope-opt"><input type="checkbox" class="k-scope" value="${s}" ${on.includes(s) ? 'checked' : ''}>
+          <b>${s}</b> <span style="color:var(--muted)">— ${d}</span></label>`).join('')}
+    </div>
+    <div class="modal-foot">
+      <button class="btn modal-x">Cancel</button>
+      <button class="btn btn-primary" id="k-ok">${k ? 'Save' : 'Create key'}</button>
+    </div>`);
+  $('#k-ok', bd).onclick = async () => {
+    const name = $('#k-name', bd).value.trim();
+    const scopes = $$('.k-scope', bd).filter(x => x.checked).map(x => x.value).join(',');
+    if (!scopes) { toast('Pick at least one scope', true); return; }
+    try {
+      if (k) {
+        await api(`/api/keys/${k.id}`, { method: 'PATCH', body: JSON.stringify({ name, scopes }) });
+        toast('Key updated');
+      } else {
+        const d = await api('/api/keys', { method: 'POST', body: JSON.stringify({ name, scopes }) });
+        apiKeyShowOnce(d.key);
+      }
+      bd.close();
+      renderAPIKeys();
+    } catch (e) { toast(e.message || 'Failed', true); }
+  };
+}
+
+// the full secret is only ever returned at creation — show it once
+function apiKeyShowOnce(key) {
+  const bd = openModal(`${modalHead('API key created')}
+    <div class="modal-body">
+      <p style="color:var(--muted);margin-bottom:10px">Copy it now — <strong>it won't be shown again</strong>.</p>
+      <div class="key-reveal"><code>${esc(key)}</code></div>
+    </div>
+    <div class="modal-foot">
+      <button class="btn modal-x">Done</button>
+      <button class="btn btn-primary" id="k-copy">${ICONS.copy} Copy key</button>
+    </div>`);
+  $('#k-copy', bd).onclick = () => copyText(key, 'API key copied');
+}
+
+/* ---------------- admin: all users' API keys ---------------- */
+async function renderAdminAPIKeys() {
+  const c = $('#content');
+  c.innerHTML = '<div class="empty-state">Loading…</div>';
+  try {
+    const d = await api('/api/admin/keys');
+    const items = d.items || [];
+    c.innerHTML = items.length ? `<div class="file-table">
+      <div class="file-row head" style="grid-template-columns:1fr 1.1fr 1.2fr 1.3fr 80px 110px 90px">
+        <span>Owner</span><span>Name</span><span>Key</span><span>Scopes</span><span>Status</span><span>Last used</span><span></span></div>
+      ${items.map(k => `<div class="file-row" data-id="${k.id}" style="grid-template-columns:1fr 1.1fr 1.2fr 1.3fr 80px 110px 90px">
+        <span class="fname">@${esc(k.owner_name)}</span>
+        <span class="fcell">${esc(k.name || 'Unnamed')}</span>
+        <span class="fcell" style="font-family:monospace">${esc(k.prefix)}…</span>
+        <span class="fcell">${scopePills(k.scopes)}</span>
+        <span class="fcell">${k.revoked ? '<span class="pill" style="color:var(--red)">revoked</span>' : '<span class="pill" style="color:var(--green,#22a06b)">active</span>'}</span>
+        <span class="fcell">${k.last_used_at ? fmtDate(k.last_used_at) : 'never'}</span>
+        <span style="display:flex;gap:2px">
+          <button class="icon-btn api-rev" title="${k.revoked ? 'Re-enable' : 'Revoke'}">${k.revoked ? ICONS.retry : ICONS.stop}</button>
+          <button class="icon-btn api-del" title="Delete">${ICONS.trash}</button>
+        </span>
+      </div>`).join('')}</div>`
+      : `<div class="empty-state">${ICONS.link}<h3>No API keys</h3><p>No user has created an API key yet</p></div>`;
+    $$('.api-rev', c).forEach(b => b.onclick = async () => {
+      const k = items.find(x => x.id === +b.closest('.file-row').dataset.id);
+      await api(`/api/keys/${k.id}`, { method: 'PATCH', body: JSON.stringify({ revoked: !k.revoked }) });
+      toast(k.revoked ? 'Key re-enabled' : 'Key revoked');
+      renderAdminAPIKeys();
+    });
+    $$('.api-del', c).forEach(b => b.onclick = async () => {
+      const k = items.find(x => x.id === +b.closest('.file-row').dataset.id);
+      confirmModal('Delete API key', `Delete @${k.owner_name}'s key "${k.name || k.prefix}"? Apps using it lose access immediately.`, async () => {
+        await api(`/api/keys/${k.id}`, { method: 'DELETE' });
+        toast('Key deleted');
+        renderAdminAPIKeys();
       });
     });
   } catch (err) {

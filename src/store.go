@@ -3,6 +3,7 @@ package main
 import (
 	"archive/zip"
 	"crypto/rand"
+	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
 	"errors"
@@ -15,8 +16,8 @@ import (
 	"sync"
 	"time"
 
-	"golang.org/x/crypto/bcrypt"
 	_ "github.com/jackc/pgx/v5/stdlib"
+	"golang.org/x/crypto/bcrypt"
 )
 
 type Store struct {
@@ -246,6 +247,111 @@ func (s *Store) DeleteCDNObject(id int64) error {
 	return err
 }
 
+// ---------- API keys ----------
+// Keys are cdk_<48 hex>; only the sha256 of the full key is stored — the
+// plaintext is shown to the user exactly once at creation.
+
+type APIKey struct {
+	ID         int64      `json:"id"`
+	OwnerID    int64      `json:"owner_id"`
+	OwnerName  string     `json:"owner_name,omitempty"`
+	Name       string     `json:"name"`
+	Prefix     string     `json:"prefix"`
+	Scopes     string     `json:"scopes"`
+	Revoked    bool       `json:"revoked"`
+	LastUsedAt *time.Time `json:"last_used_at"`
+	CreatedAt  time.Time  `json:"created_at"`
+}
+
+func apiKeyHash(k string) string {
+	sum := sha256.Sum256([]byte(k))
+	return hex.EncodeToString(sum[:])
+}
+
+// CreateAPIKey returns the plaintext key (shown once) and the stored record.
+func (s *Store) CreateAPIKey(ownerID int64, name, scopes string) (string, *APIKey, error) {
+	plain := "cdk_" + randToken(24)
+	var k APIKey
+	err := s.db.QueryRow(`INSERT INTO api_keys (owner_id, name, key_hash, prefix, scopes)
+		VALUES ($1,$2,$3,$4,$5)
+		RETURNING id, owner_id, name, prefix, scopes, revoked, last_used_at, created_at`,
+		ownerID, name, apiKeyHash(plain), plain[:12], scopes).
+		Scan(&k.ID, &k.OwnerID, &k.Name, &k.Prefix, &k.Scopes, &k.Revoked, &k.LastUsedAt, &k.CreatedAt)
+	if err != nil {
+		return "", nil, err
+	}
+	return plain, &k, nil
+}
+
+const apiKeyCols = `id, owner_id, name, prefix, scopes, revoked, last_used_at, created_at`
+
+func scanAPIKey(rows interface{ Scan(...any) error }) (*APIKey, error) {
+	var k APIKey
+	err := rows.Scan(&k.ID, &k.OwnerID, &k.Name, &k.Prefix, &k.Scopes, &k.Revoked, &k.LastUsedAt, &k.CreatedAt)
+	return &k, err
+}
+
+func (s *Store) ListAPIKeys(ownerID int64) ([]APIKey, error) {
+	rows, err := s.db.Query(`SELECT `+apiKeyCols+` FROM api_keys WHERE owner_id=$1 ORDER BY created_at DESC`, ownerID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []APIKey
+	for rows.Next() {
+		k, err := scanAPIKey(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, *k)
+	}
+	return out, rows.Err()
+}
+
+// ListAllAPIKeys returns every key with its owner's username (admin oversight).
+func (s *Store) ListAllAPIKeys() ([]APIKey, error) {
+	rows, err := s.db.Query(`SELECT k.id, k.owner_id, k.name, k.prefix, k.scopes, k.revoked, k.last_used_at, k.created_at, u.username
+		FROM api_keys k JOIN users u ON u.id=k.owner_id ORDER BY k.created_at DESC`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []APIKey
+	for rows.Next() {
+		var k APIKey
+		if err := rows.Scan(&k.ID, &k.OwnerID, &k.Name, &k.Prefix, &k.Scopes, &k.Revoked, &k.LastUsedAt, &k.CreatedAt, &k.OwnerName); err != nil {
+			return nil, err
+		}
+		out = append(out, k)
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) GetAPIKey(id int64) (*APIKey, error) {
+	return scanAPIKey(s.db.QueryRow(`SELECT `+apiKeyCols+` FROM api_keys WHERE id=$1`, id))
+}
+
+func (s *Store) UpdateAPIKey(id int64, name, scopes string, revoked bool) error {
+	_, err := s.db.Exec(`UPDATE api_keys SET name=$1, scopes=$2, revoked=$3 WHERE id=$4`,
+		name, scopes, revoked, id)
+	return err
+}
+
+func (s *Store) DeleteAPIKey(id int64) error {
+	_, err := s.db.Exec(`DELETE FROM api_keys WHERE id=$1`, id)
+	return err
+}
+
+// LookupAPIKey finds a key record by its plaintext and stamps last_used_at.
+func (s *Store) LookupAPIKey(plain string) (*APIKey, error) {
+	k, err := scanAPIKey(s.db.QueryRow(`SELECT `+apiKeyCols+` FROM api_keys WHERE key_hash=$1`, apiKeyHash(plain)))
+	if err != nil {
+		return nil, err
+	}
+	s.db.Exec(`UPDATE api_keys SET last_used_at=now() WHERE id=$1`, k.ID)
+	return k, nil
+}
+
 // loadStorageDir resolves: STORAGE_DIR env > settings table > default.
 func (s *Store) loadStorageDir() error {
 	dir := os.Getenv("STORAGE_DIR")
@@ -430,6 +536,18 @@ func (s *Store) migrate() error {
 		created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 	);
 	CREATE INDEX IF NOT EXISTS idx_cdn_owner ON cdn_objects(owner_id);
+	CREATE TABLE IF NOT EXISTS api_keys (
+		id BIGSERIAL PRIMARY KEY,
+		owner_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+		name TEXT NOT NULL DEFAULT '',
+		key_hash TEXT UNIQUE NOT NULL,
+		prefix TEXT NOT NULL,
+		scopes TEXT NOT NULL DEFAULT 'read',
+		revoked BOOLEAN NOT NULL DEFAULT false,
+		last_used_at TIMESTAMPTZ,
+		created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+	);
+	CREATE INDEX IF NOT EXISTS idx_apikeys_owner ON api_keys(owner_id);
 	`
 	_, err := s.db.Exec(schema)
 	return err

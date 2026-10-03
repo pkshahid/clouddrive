@@ -88,6 +88,29 @@ func main() {
 	mux.HandleFunc("POST /api/cdn", s.requireAuth(s.handleCDNUpload))
 	mux.HandleFunc("DELETE /api/cdn/{id}", s.requireAuth(s.handleCDNDelete))
 	mux.HandleFunc("GET /cdn/{key...}", s.handleCDNServe)
+
+	// Integration API (API-key auth via Authorization: Bearer / X-Api-Key).
+	// Scopes: read = list/meta/download, write = upload/create/mutate,
+	// delete = trash. Keys act as their owner, bounded by their scopes.
+	mux.HandleFunc("GET /api/v1/me", s.requireAPI("read", s.handleAPIMe))
+	mux.HandleFunc("GET /api/v1/files", s.requireAPI("read", s.handleListFiles))
+	mux.HandleFunc("GET /api/v1/files/{id}", s.requireAPI("read", s.handleGetFile))
+	mux.HandleFunc("GET /api/v1/files/{id}/info", s.requireAPI("read", s.handleFileInfo))
+	mux.HandleFunc("GET /api/v1/files/{id}/download", s.requireAPI("read", s.handleDownload))
+	mux.HandleFunc("POST /api/v1/files/upload", s.requireAPI("write", s.handleAPIUpload))
+	mux.HandleFunc("PUT /api/v1/files/upload", s.requireAPI("write", s.handleAPIUpload))
+	mux.HandleFunc("POST /api/v1/folders", s.requireAPI("write", s.handleCreateFolder))
+	mux.HandleFunc("POST /api/v1/files/{id}/copy", s.requireAPI("write", s.handleCopyFile))
+	mux.HandleFunc("POST /api/v1/files/{id}/zip", s.requireAPI("write", s.handleZipFile))
+	mux.HandleFunc("PATCH /api/v1/files/{id}", s.requireAPI("write", s.handleUpdateFile))
+	mux.HandleFunc("DELETE /api/v1/files/{id}", s.requireAPI("delete", s.handleDeleteFile))
+
+	// API key management (session auth; update/delete are owner-or-admin)
+	mux.HandleFunc("GET /api/keys", s.requireAuth(s.handleListMyAPIKeys))
+	mux.HandleFunc("POST /api/keys", s.requireAuth(s.handleCreateAPIKey))
+	mux.HandleFunc("PATCH /api/keys/{id}", s.requireAuth(s.handleUpdateAPIKey))
+	mux.HandleFunc("DELETE /api/keys/{id}", s.requireAuth(s.handleDeleteAPIKey))
+	mux.HandleFunc("GET /api/admin/keys", s.requireAdmin(s.handleAdminAPIKeys))
 	mux.HandleFunc("GET /api/public/{token}", s.handlePublicMeta)
 	mux.HandleFunc("GET /api/public/{token}/download", s.handlePublicDownload)
 	mux.HandleFunc("GET /api/public/{token}/stream", s.handlePublicStream)

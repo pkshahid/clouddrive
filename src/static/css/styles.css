@@ -575,3 +575,18 @@ label input, label select { margin-top: 5px; font-weight: 400; color: var(--text
   .upload-bar { bottom: calc(74px + env(safe-area-inset-bottom)); }
   #toast-root { bottom: calc(78px + env(safe-area-inset-bottom)); }
 }
+
+/* ---------------- api keys / integrations ---------------- */
+.scope-opt { display: flex; align-items: center; gap: 8px; padding: 7px 10px;
+  border: 1px solid var(--border); border-radius: 10px; margin: 6px 0; cursor: pointer; font-size: 13px; }
+.scope-opt:hover { border-color: var(--accent); }
+.scope-opt input { width: auto; margin: 0; }
+.scope-opt b { min-width: 46px; }
+.key-reveal { background: var(--pre-bg); color: var(--pre-text); border-radius: 10px;
+  padding: 14px; font-size: 13px; word-break: break-all; user-select: all; }
+.key-reveal code { background: none; padding: 0; color: inherit; }
+.api-doc { margin-top: 20px; max-width: 820px; background: var(--panel);
+  border: 1px solid var(--border); border-radius: 14px; padding: 16px 18px; }
+.api-doc pre { background: var(--pre-bg); color: var(--pre-text); border-radius: 10px;
+  padding: 14px 16px; font-size: 12.5px; line-height: 1.6; overflow-x: auto;
+  font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; }
