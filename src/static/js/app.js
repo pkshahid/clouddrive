@@ -1540,8 +1540,8 @@ async function renderSpaces() {
         <button class="btn btn-primary" id="sp-new">+ New space</button></div>
       <p class="fcell" style="margin:-10px 0 14px">Spaces are open to every account — anyone can browse, share and upload files.</p>
       ${spaces.length ? `<div class="file-table">
-        <div class="file-row head"><span></span><span>Name</span><span>Owner</span><span>Access</span><span>Items</span><span>Created</span><span></span></div>
-        ${spaces.map(sp => `<div class="file-row" data-id="${sp.id}">
+        <div class="file-row head" style="grid-template-columns:34px 1fr 160px 150px 80px 130px 40px"><span></span><span>Name</span><span>Owner</span><span>Access</span><span>Items</span><span>Created</span><span></span></div>
+        ${spaces.map(sp => `<div class="file-row" data-id="${sp.id}" style="grid-template-columns:34px 1fr 160px 150px 80px 130px 40px">
           <span class="ficon">${ICONS.cloud}</span>
           <span class="fname">${esc(sp.name)}</span>
           <span class="fcell">@${esc(sp.owner_name)}${sp.permission === 'owner' ? ' (you)' : ''}</span>
