@@ -1882,20 +1882,24 @@ async function renderAdminStorage() {
       </div>
       ${info.locked ? `<div class="stat-card" style="color:var(--muted);font-size:13px">
         Storage path is fixed by the <code>STORAGE_DIR</code> environment variable. Unset it to change the path here.</div>` : `
-      <div class="section-title">Available disks &amp; mounts</div>
-      <div class="stat-cards">${(disks.items || []).map(d => {
-        const pct = d.total ? Math.min(100, (d.total - d.free) / d.total * 100) : 0;
-        return `<div class="stat-card disk-card" data-path="${esc(d.path)}">
-          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px">
-            <div style="font-weight:650;font-size:13.5px;word-break:break-all">${esc(d.path)}</div>
-            ${d.in_use ? '<span class="pill editor">in use</span>' : ''}
-          </div>
-          <div class="slabel">${esc(d.source)} · ${esc(d.fs_type)}${d.read_only ? ' · read-only' : ''}</div>
-          <div class="progress" style="margin:10px 0 4px"><div style="width:${pct.toFixed(1)}%"></div></div>
-          <div class="slabel">${fmtSize(d.free)} free of ${fmtSize(d.total)}</div>
-          <button class="btn use-disk" style="margin-top:10px" ${d.read_only ? 'disabled' : ''}>Use this disk</button>
-        </div>`;
-      }).join('') || '<div class="stat-card" style="grid-column:1/-1;color:var(--muted)">No writable mounts detected</div>'}</div>
+      ${['internal', 'external'].map(grp => {
+        const items = (disks.items || []).filter(d => !!d.external === (grp === 'external'));
+        if (!items.length) return '';
+        return `<div class="section-title">${grp === 'external' ? 'External drives' : 'System disk'}</div>
+        <div class="stat-cards">${items.map(d => {
+          const pct = d.total ? Math.min(100, (d.total - d.free) / d.total * 100) : 0;
+          return `<div class="stat-card disk-card" data-path="${esc(d.path)}">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px">
+              <div style="font-weight:650;font-size:13.5px;word-break:break-all">${esc(d.path)}</div>
+              ${d.in_use ? '<span class="pill editor">in use</span>' : ''}
+            </div>
+            <div class="slabel">${esc(d.source)} · ${esc(d.fs_type)}${d.read_only ? ' · read-only' : ''}</div>
+            <div class="progress" style="margin:10px 0 4px"><div style="width:${pct.toFixed(1)}%"></div></div>
+            <div class="slabel">${fmtSize(d.free)} free of ${fmtSize(d.total)}</div>
+            <button class="btn use-disk" style="margin-top:10px" ${d.read_only ? 'disabled' : ''}>Use this disk</button>
+          </div>`;
+        }).join('')}</div>`;
+      }).join('') || '<div class="stat-card" style="color:var(--muted)">No writable mounts detected</div>'}
       <div class="section-title">Set storage path</div>
       <div class="stat-card">
         <label style="margin-bottom:10px">Storage path

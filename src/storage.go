@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 	"syscall"
@@ -22,13 +23,14 @@ var pseudoFS = map[string]bool{
 }
 
 type DiskInfo struct {
-	Path      string `json:"path"`
-	Source    string `json:"source"`
-	FSType    string `json:"fs_type"`
-	Total     int64  `json:"total"`
-	Free      int64  `json:"free"`
-	ReadOnly  bool   `json:"read_only"`
-	InUse     bool   `json:"in_use"`
+	Path     string `json:"path"`
+	Source   string `json:"source"`
+	FSType   string `json:"fs_type"`
+	Total    int64  `json:"total"`
+	Free     int64  `json:"free"`
+	ReadOnly bool   `json:"read_only"`
+	InUse    bool   `json:"in_use"`
+	External bool   `json:"external"`
 }
 
 // unescape /proc/mounts octal escapes (\040 etc.)
@@ -100,6 +102,78 @@ func listDisks(storageDir string) []DiskInfo {
 	return out
 }
 
+// realDiskSource keeps only mounts backed by an actual block device or a
+// network share — drops tmpfs/overlay/system mounts (credentials, snaps…)
+func realDiskSource(src, fstype string) bool {
+	if strings.HasPrefix(src, "/dev/") {
+		base := filepath.Base(src)
+		for _, p := range []string{"loop", "ram", "zram", "sr", "fd"} {
+			if strings.HasPrefix(base, p) {
+				return false
+			}
+		}
+		return true
+	}
+	switch fstype {
+	case "nfs", "nfs4", "cifs", "smbfs", "fuse.sshfs", "9p":
+		return true
+	}
+	// block device nodes outside /dev (e.g. DATADIR/.dev nodes the app
+	// mknod'd for mounting external drives)
+	if st, err := os.Stat(src); err == nil {
+		return st.Mode()&os.ModeDevice != 0 && st.Mode()&os.ModeCharDevice == 0
+	}
+	return false
+}
+
+// externalPath marks mounts whose target is a removable-drive location
+func externalPath(p string) bool {
+	for _, pre := range []string{"/media/", "/mnt/", "/run/media/", "/drives/", "/host/media/", "/host/mnt/", "/host/run/media/"} {
+		if strings.HasPrefix(p, pre) {
+			return true
+		}
+	}
+	return false
+}
+
+// srcIsExternal asks host sysfs whether the source device is USB/removable
+func srcIsExternal(src string) bool {
+	base := diskBase(filepath.Base(src))
+	if b, err := os.ReadFile(sysfsBlock(base) + "/removable"); err == nil && strings.TrimSpace(string(b)) == "1" {
+		return true
+	}
+	if link, err := os.Readlink(sysfsBlock(base)); err == nil && strings.Contains(link, "usb") {
+		return true
+	}
+	return false
+}
+
+// realDisks filters listDisks down to one entry per physical device/volume:
+// real disk or network sources only, deduplicated so bind-mount repeats of
+// the same device collapse to a single (writable, shortest) path.
+func realDisks(storageDir string) []DiskInfo {
+	all := listDisks(storageDir)
+	bySource := map[string]int{}
+	var out []DiskInfo
+	for _, d := range all {
+		if !realDiskSource(d.Source, d.FSType) {
+			continue
+		}
+		d.External = externalPath(d.Path) || srcIsExternal(d.Source)
+		if i, ok := bySource[d.Source]; ok {
+			// keep the better representative: writable first, then shortest
+			cur := out[i]
+			if cur.ReadOnly && !d.ReadOnly || cur.ReadOnly == d.ReadOnly && len(d.Path) < len(cur.Path) {
+				out[i] = d
+			}
+			continue
+		}
+		bySource[d.Source] = len(out)
+		out = append(out, d)
+	}
+	return out
+}
+
 // ---------- handlers ----------
 
 // GET /api/admin/storage
@@ -128,7 +202,7 @@ func (s *Server) handleStorageInfo(w http.ResponseWriter, r *http.Request) {
 
 // GET /api/admin/disks
 func (s *Server) handleListDisks(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, 200, map[string]any{"items": listDisks(s.store.StorageDir())})
+	writeJSON(w, 200, map[string]any{"items": realDisks(s.store.StorageDir())})
 }
 
 // PUT /api/admin/storage {path, migrate}
