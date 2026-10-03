@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
 <title>Shared file · CloudDrive</title>
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'><path fill='%234f7cff' d='M7 18a5 5 0 0 1-.9-9.92A7 7 0 0 1 19.5 9.6 4.5 4.5 0 0 1 18.5 18H7z'/></svg>">
 <link rel="stylesheet" href="/css/styles.css">
@@ -34,6 +34,15 @@
 .share-item .z { color: var(--muted); font-size: 12px; }
 .center-msg { text-align: center; padding: 60px 20px; color: var(--muted); }
 .center-msg h2 { color: var(--text); margin-bottom: 8px; }
+@media (max-width: 640px) {
+  .share-top { padding: 12px 14px; font-size: 15px; }
+  .share-body { padding: 18px 10px; align-items: flex-start; }
+  .share-card .pbody { padding: 16px 16px; }
+  .share-card .preview .pv-doc { padding: 14px 14px; }
+  .share-card .preview .pv-pdf { height: 60vh; }
+  .share-item { padding: 10px 10px; }
+  .btn { padding: 8px 11px; }
+}
 </style>
 </head>
 <body>

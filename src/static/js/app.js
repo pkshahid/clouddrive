@@ -212,6 +212,7 @@ function navigate(section, folderId = null) {
   state.section = section;
   state.selected = null;
   state.browseUser = null;
+  closeSidebar();
   $$('.nav-item').forEach(n => n.classList.toggle('active', n.dataset.nav === section));
   const writable = section === 'drive';
   $('#toolbar').style.display = writable ? 'flex' : 'none';
@@ -228,6 +229,16 @@ function navigate(section, folderId = null) {
   renderBreadcrumb();
 }
 $$('.nav-item').forEach(n => n.onclick = () => navigate(n.dataset.nav));
+function openSidebar() {
+  $('.sidebar').classList.add('open');
+  $('#sidebar-backdrop').classList.remove('hidden');
+}
+function closeSidebar() {
+  $('.sidebar').classList.remove('open');
+  $('#sidebar-backdrop').classList.add('hidden');
+}
+$('#btn-menu').onclick = openSidebar;
+$('#sidebar-backdrop').onclick = closeSidebar;
 $('#btn-new').onclick = e => {
   e.stopPropagation();
   const r = e.currentTarget.getBoundingClientRect();
@@ -343,12 +354,14 @@ function renderItems() {
         <button class="icon-btn act-dots">${ICONS.dots}</button>
       </div>`).join('')}</div>`;
   }
+  const coarse = matchMedia('(pointer: coarse)').matches;
   $$('.file-card, .file-row:not(.head)', c).forEach(el => {
     const f = items.find(x => x.id === +el.dataset.id);
     if (!f) return;
-    el.ondblclick = () => openItem(f);
+    if (!coarse) el.ondblclick = () => openItem(f);
     el.onclick = e => {
       if (e.target.closest('.act-dots')) return;
+      if (coarse) { openItem(f); return; }
       $$('.file-card.selected').forEach(x => x.classList.remove('selected'));
       el.classList.add('selected');
       state.selected = f;
