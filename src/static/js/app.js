@@ -730,6 +730,7 @@ async function renderLb() {
 function closeLb() { $('#lightbox-root').innerHTML = ''; lbItems = null; }
 document.addEventListener('keydown', e => {
   if (!lbItems) return;
+  if (e.target.closest && e.target.closest('video, audio')) return; // let the player keep its keys
   if (e.key === 'Escape') closeLb();
   if (e.key === 'ArrowLeft') { lbIndex = (lbIndex - 1 + lbItems.length) % lbItems.length; renderLb(); }
   if (e.key === 'ArrowRight') { lbIndex = (lbIndex + 1) % lbItems.length; renderLb(); }
@@ -749,8 +750,12 @@ document.addEventListener('keydown', e => {
   else if (e.key === 'Delete' && f) { e.preventDefault(); deleteItem(f); }
 });
 
-function previewFile(f) {
-  openLightbox([f], 0);
+function previewFile(f, list) {
+  const items = (list || state.items || [])
+    .filter(x => !x.is_folder && cdFileKind(x) !== '');
+  const idx = items.findIndex(x => x.id === f.id);
+  if (idx < 0) { openLightbox([f], 0); return; }
+  openLightbox(items, idx);
 }
 
 /* ---------------- share dialog ---------------- */
@@ -1480,6 +1485,7 @@ async function renderShared() {
   try {
     const d = await api('/api/shared');
     const items = d.items || [];
+    state.sharedItems = items;
     if (!items.length) {
       c.innerHTML = `<div class="empty-state">${ICONS.users}
         <h3>Nothing shared with you</h3><p>Files others share with you will appear here</p></div>`;
@@ -1517,7 +1523,9 @@ async function openShared(sh) {
   if (sh.file_is_folder) {
     applyNav({ s: 'drive', f: sh.file_id, b: null, n: 'shared' }); // keeps 'Shared' highlighted
   } else {
-    previewFile({ id: sh.file_id, name: sh.file_name, mime_type: sh.file_mime });
+    const list = (state.sharedItems || []).filter(s => !s.file_is_folder)
+      .map(s => ({ id: s.file_id, name: s.file_name, mime_type: s.file_mime }));
+    previewFile({ id: sh.file_id, name: sh.file_name, mime_type: sh.file_mime }, list);
   }
 }
 
@@ -1986,13 +1994,8 @@ function hostEntryUrls(p) {
   const q = '?path=' + encodeURIComponent(p);
   return { raw: '/api/admin/host/raw' + q, dl: '/api/admin/host/download' + q, stream: '/api/admin/host/stream' + q };
 }
-function hostPreview(h, p) {
-  const u = hostEntryUrls(p);
-  const f = {
-    name: h.name, mime_type: h.mime_type || '', size: h.size,
-    publicSrc: u.raw, publicDl: u.dl, publicStream: u.stream,
-  };
-  openLightbox([f], 0);
+function hostPreview(list, idx) {
+  openLightbox(list, idx);
 }
 // copy host/drive files & folders into CloudDrive (sources are read-only,
 // so this is an import — the host copy is left untouched)
@@ -2079,6 +2082,15 @@ async function renderHost() {
     const disks = ((await api('/api/admin/disks')).items || [])
       .filter(x => x.path !== d.root && x.path.startsWith(d.root + '/'));
     const drives = ((await api('/api/admin/host/drives').catch(() => ({ items: [] }))).items || []);
+    // lightbox nav list — every previewable file in this dir, in listing order
+    const lbList = d.items
+      .filter(h => !h.dir && cdFileKind({ name: h.name, mime_type: h.mime_type || '' }) !== '')
+      .map(h => {
+        const hp = (d.path === '/' ? '' : d.path) + '/' + h.name;
+        const u = hostEntryUrls(hp);
+        return { hpath: hp, name: h.name, mime_type: h.mime_type || '', size: h.size,
+                 publicSrc: u.raw, publicDl: u.dl, publicStream: u.stream };
+      });
     const rows = d.items.map(h => {
       const p = (d.path === '/' ? '' : d.path) + '/' + h.name;
       const f = { name: h.name, is_folder: h.dir, mime_type: h.mime_type || '' };
@@ -2159,11 +2171,12 @@ async function renderHost() {
       } else {
         row.onclick = e => {
           if (e.target.closest('button')) return;
-          if (row.dataset.view === '1') hostPreview(h, p);
+          const li = lbList.findIndex(x => x.hpath === p);
+          if (li >= 0) hostPreview(lbList, li);
           else location.href = hostEntryUrls(p).dl;
         };
         const v = $('.h-view', row), dn = $('.h-dl', row), im = $('.h-imp', row);
-        if (v) v.onclick = e => { e.stopPropagation(); hostPreview(h, p); };
+        if (v) v.onclick = e => { e.stopPropagation(); hostPreview(lbList, lbList.findIndex(x => x.hpath === p)); };
         if (dn) dn.onclick = e => { e.stopPropagation(); location.href = hostEntryUrls(p).dl; };
         if (im) im.onclick = e => { e.stopPropagation(); hostImportDialog(p, h.name); };
       }
