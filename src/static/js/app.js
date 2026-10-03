@@ -983,7 +983,9 @@ async function renderDownloads() {
     const items = d.items || [];
     if (!items.length) {
       c.innerHTML = `<div class="empty-state">${ICONS.download}
-        <h3>No downloads</h3><p>Use + New → Download from URL to fetch a file</p></div>`;
+        <h3>No downloads</h3><p>Fetch a file straight into your drive from a link</p>
+        <button class="btn btn-primary" id="dl-new" style="margin-top:14px">${ICONS.download} Download from URL</button></div>`;
+      $('#dl-new', c).onclick = () => downloadFromUrlDialog();
       return;
     }
     const active = items.filter(x => ['queued', 'running', 'pause_requested'].includes(x.status));
