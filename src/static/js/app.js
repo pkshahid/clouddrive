@@ -1917,7 +1917,7 @@ async function renderAdminStorage() {
               <div class="slabel">${fmtSize(x.size)} · ${x.external ? 'USB' : 'internal'} · not mounted</div>
             </div>
             <div style="display:flex;gap:6px;flex-shrink:0"><button class="btn btn-primary drv-mount" data-n="${esc(x.name)}">Mount</button></div>
-          </div>`).join('')}</div>` : ''}` : '';
+          </div>`).join('')}</div>` : ''}`;
         return out || '<div class="stat-card" style="color:var(--muted)">No writable mounts detected</div>';
       })()}
       ${info.locked ? '' : `
