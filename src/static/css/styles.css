@@ -494,7 +494,6 @@ label input, label select { margin-top: 5px; font-weight: 400; color: var(--text
   .pv-pdf { width: 94vw; height: 90vh; }
   .pv-doc { width: 94vw; height: 90vh; padding: 18px 16px; }
   .lightbox .lb-caption { max-width: 80vw; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .upload-bar { width: auto; left: 12px; right: 12px; bottom: calc(16px + env(safe-area-inset-bottom)); }
 }
 
 @media (max-width: 420px) {
@@ -531,6 +530,8 @@ label input, label select { margin-top: 5px; font-weight: 400; color: var(--text
   .dl-progress { flex: 1; width: auto; }
   .dl-row .pill { order: 4; }
   .dl-acts { order: 5; margin-left: auto; }
+  /* must come after the base .upload-bar rule — equal specificity, later wins */
+  .upload-bar { width: auto; left: 12px; right: 12px; bottom: calc(16px + env(safe-area-inset-bottom)); }
 }
 
 @media (max-width: 860px) {
