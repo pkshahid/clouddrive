@@ -8,6 +8,7 @@ package main
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"mime"
 	"net/http"
@@ -183,4 +184,119 @@ func (s *Server) handleHostStream(w http.ResponseWriter, r *http.Request) {
 // GET /api/admin/host/download?path=… — attachment download
 func (s *Server) handleHostDownload(w http.ResponseWriter, r *http.Request) {
 	s.serveHostFile(w, r, true)
+}
+
+// POST /api/admin/host/import {paths:[…], parent_id} — copies host/drive
+// files and folders into the blob store (recursive; sources are read-only
+// mounts so this is copy-only). Destination needs editor+ access; files
+// land owned by the destination folder's owner (same rule as uploads).
+func (s *Server) handleHostImport(w http.ResponseWriter, r *http.Request) {
+	u := userFrom(r)
+	var in struct {
+		Paths    []string `json:"paths"`
+		ParentID *int64   `json:"parent_id"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&in); err != nil || len(in.Paths) == 0 {
+		writeErr(w, 400, "bad request")
+		return
+	}
+	ownerID := u.ID
+	if in.ParentID != nil {
+		p, err := s.store.GetFile(*in.ParentID)
+		if err != nil || !p.IsFolder {
+			writeErr(w, 404, "destination folder not found")
+			return
+		}
+		perm, _ := s.store.AccessFor(*in.ParentID, u)
+		if perm != "owner" && perm != "editor" {
+			writeErr(w, 403, "no write access to destination folder")
+			return
+		}
+		ownerID = p.OwnerID
+	}
+
+	var imported int
+	var created []FileItem
+	failures := []map[string]string{}
+	addFail := func(path, msg string) {
+		if len(failures) < 20 {
+			failures = append(failures, map[string]string{"path": path, "error": msg})
+		}
+	}
+
+	var imp func(full string, parent *int64) *FileItem
+	imp = func(full string, parent *int64) *FileItem {
+		fi, err := os.Stat(full)
+		if err != nil {
+			addFail(full, "not found")
+			return nil
+		}
+		name := s.store.uniqueChildName(ownerID, parent, fi.Name(), fi.IsDir())
+		if !fi.IsDir() {
+			storage := randToken(16)
+			dst := filepath.Join(s.store.StorageDir(), storage)
+			if err := copyFile(full, dst); err != nil {
+				addFail(full, "copy failed: "+err.Error())
+				return nil
+			}
+			mt := mime.TypeByExtension(strings.ToLower(filepath.Ext(name)))
+			if mt == "" {
+				// sniff content for extensions Go doesn't map
+				if sf, err := os.Open(dst); err == nil {
+					head := make([]byte, 512)
+					if n, err := sf.Read(head); err == nil && n > 0 {
+						mt = http.DetectContentType(head[:n])
+					}
+					sf.Close()
+				}
+				if mt == "" {
+					mt = "application/octet-stream"
+				}
+			}
+			nf, err := s.store.CreateFile(ownerID, parent, name, mt, fi.Size(), storage)
+			if err != nil {
+				os.Remove(dst)
+				addFail(full, "save failed: "+err.Error())
+				return nil
+			}
+			imported++
+			return nf
+		}
+		nf, err := s.store.CreateFolder(ownerID, parent, name)
+		if err != nil {
+			addFail(full, "create folder failed: "+err.Error())
+			return nil
+		}
+		imported++
+		kids, err := os.ReadDir(full)
+		if err != nil {
+			addFail(full, "cannot read directory")
+			return nf
+		}
+		for _, k := range kids {
+			if k.Type()&os.ModeSymlink != 0 {
+				addFail(filepath.Join(full, k.Name()), "symlink skipped")
+				continue
+			}
+			imp(filepath.Join(full, k.Name()), &nf.ID)
+		}
+		return nf
+	}
+
+	for _, p := range in.Paths {
+		full, err := resolveHost(p)
+		if err != nil {
+			addFail(p, err.Error())
+			continue
+		}
+		if nf := imp(full, in.ParentID); nf != nil {
+			created = append(created, *nf)
+		}
+	}
+	writeJSON(w, 200, map[string]any{
+		"imported": imported,
+		"failed":   len(failures),
+		"errors":   failures,
+		"items":    created,
+	})
 }

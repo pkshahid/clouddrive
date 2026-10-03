@@ -1994,6 +1994,74 @@ function hostPreview(h, p) {
   };
   openLightbox([f], 0);
 }
+// copy host/drive files & folders into CloudDrive (sources are read-only,
+// so this is an import — the host copy is left untouched)
+async function hostImportDialog(srcPath, srcName) {
+  const crumbs = []; // {id: folderId|null, name}
+  const bd = openModal(`${modalHead('Copy to CloudDrive')}
+    <div class="modal-body">
+      <div class="slabel" style="margin-bottom:10px">Importing <b style="color:var(--text)">${esc(srcName)}</b> — pick a destination folder:</div>
+      <div id="im-crumbs" class="breadcrumbs" style="margin-bottom:8px"></div>
+      <div id="im-list" style="max-height:280px;min-height:90px;overflow:auto;border:1px solid var(--border);border-radius:10px;padding:4px"></div>
+    </div>
+    <div class="modal-foot">
+      <button class="btn modal-x">Cancel</button>
+      <button class="btn btn-primary" id="im-go">Copy here</button>
+    </div>`);
+  const listEl = $('#im-list', bd), crEl = $('#im-crumbs', bd);
+  const row = (id, name, icon) => `<div class="im-row" data-id="${id === null ? '' : id}" data-n="${esc(name)}"
+      style="display:flex;align-items:center;gap:10px;padding:9px 10px;border-radius:8px;cursor:pointer;color:var(--text)">
+    <span style="color:var(--muted);display:inline-flex">${icon}</span><span style="font-size:13.5px">${esc(name)}</span></div>`;
+  async function render() {
+    crEl.innerHTML = crumbs.length
+      ? crumbs.map((x, i) => `${i ? '<span class="sep">›</span>' : ''}<span class="crumb${i === crumbs.length - 1 ? ' current' : ''}" data-i="${i}">${esc(x.name)}</span>`).join('')
+      : '<span style="color:var(--muted);font-size:13px">Choose a location</span>';
+    $$('.crumb', crEl).forEach(el => el.onclick = () => { crumbs.length = +el.dataset.i + 1; render(); });
+    listEl.innerHTML = '<div style="padding:14px;text-align:center;color:var(--muted)">Loading…</div>';
+    try {
+      if (!crumbs.length) {
+        const sp = await api('/api/spaces').catch(() => ({ items: [] }));
+        listEl.innerHTML = row('ROOT', 'My Drive', ICONS.folder) +
+          (sp.items || []).map(s => row(s.id, `${s.name}  (shared space)`, ICONS.folder)).join('') ||
+          row('ROOT', 'My Drive', ICONS.folder);
+      } else {
+        const cur = crumbs[crumbs.length - 1].id;
+        const d = await api('/api/files' + (cur ? `?parent=${cur}` : ''));
+        const folders = (d.items || []).filter(x => x.is_folder);
+        listEl.innerHTML = folders.length
+          ? folders.map(x => row(x.id, x.name, ICONS.folder)).join('')
+          : '<div style="padding:14px;text-align:center;color:var(--muted);font-size:13px">No subfolders — copy here, or pick a folder above</div>';
+      }
+    } catch (e) {
+      listEl.innerHTML = `<div style="padding:14px;text-align:center;color:var(--danger)">${esc(e.message)}</div>`;
+    }
+    $$('.im-row', listEl).forEach(r => {
+      r.onmouseenter = () => r.style.background = 'var(--hover, rgba(127,127,127,.08))';
+      r.onmouseleave = () => r.style.background = '';
+      r.onclick = () => {
+        const id = r.dataset.id === 'ROOT' ? null : (r.dataset.id ? +r.dataset.id : null);
+        crumbs.push({ id, name: r.dataset.n });
+        render();
+      };
+    });
+  }
+  $('#im-go', bd).onclick = async () => {
+    const dest = crumbs.length ? crumbs[crumbs.length - 1].id : null;
+    $('#im-go', bd).disabled = true;
+    try {
+      const d = await api('/api/admin/host/import', {
+        method: 'POST',
+        body: JSON.stringify({ paths: [srcPath], parent_id: dest }),
+      });
+      bd.close();
+      toast(`Imported ${d.imported} file(s)${d.failed ? `, ${d.failed} skipped/failed` : ''}`, !!d.failed);
+    } catch (e) {
+      toast(e.message, true);
+      $('#im-go', bd).disabled = false;
+    }
+  };
+  render();
+}
 async function renderHost() {
   const c = $('#content');
   const path = state.hostPath ?? '/';
@@ -2016,7 +2084,7 @@ async function renderHost() {
       const f = { name: h.name, is_folder: h.dir, mime_type: h.mime_type || '' };
       const viewable = !h.dir && cdFileKind({ name: h.name, mime_type: h.mime_type || '' }) !== '';
       return `<div class="file-row${h.dir ? ' hdir' : ''}" data-p="${esc(p)}" data-dir="${h.dir ? 1 : 0}"
-          data-view="${viewable ? 1 : 0}" style="grid-template-columns:34px 1fr 110px 150px 90px">
+          data-view="${viewable ? 1 : 0}" style="grid-template-columns:34px 1fr 110px 150px 120px">
         <span class="ficon">${fileIcon(f)}</span>
         <span class="fname">${esc(h.name)}${h.mount ? ' <span class="pill viewer">mount</span>' : ''}</span>
         <span class="fcell">${h.dir ? '—' : fmtSize(h.size)}</span>
@@ -2024,6 +2092,7 @@ async function renderHost() {
         <span style="display:flex;gap:2px">
           ${viewable ? `<button class="icon-btn h-view" title="Preview">${ICONS.eye}</button>` : ''}
           ${h.dir ? '' : `<button class="icon-btn h-dl" title="Download">${ICONS.download}</button>`}
+          <button class="icon-btn h-imp" title="Copy to CloudDrive…">${ICONS.upload}</button>
         </span>
       </div>`;
     }).join('');
@@ -2054,7 +2123,7 @@ async function renderHost() {
           ${esc(rel)} <span class="slabel">${fmtSize(x.free)} free</span></button>`;
       }).join('')}</div>` : ''}
       <div class="file-table">
-        <div class="file-row head" style="grid-template-columns:34px 1fr 110px 150px 90px">
+        <div class="file-row head" style="grid-template-columns:34px 1fr 110px 150px 120px">
           <span></span><span>Name</span><span>Size</span><span>Modified</span><span></span></div>
         ${rows || `<div class="empty-state" style="padding:40px 20px"><h3>Empty directory</h3></div>`}
       </div>
@@ -2093,9 +2162,10 @@ async function renderHost() {
           if (row.dataset.view === '1') hostPreview(h, p);
           else location.href = hostEntryUrls(p).dl;
         };
-        const v = $('.h-view', row), dn = $('.h-dl', row);
+        const v = $('.h-view', row), dn = $('.h-dl', row), im = $('.h-imp', row);
         if (v) v.onclick = e => { e.stopPropagation(); hostPreview(h, p); };
         if (dn) dn.onclick = e => { e.stopPropagation(); location.href = hostEntryUrls(p).dl; };
+        if (im) im.onclick = e => { e.stopPropagation(); hostImportDialog(p, h.name); };
       }
     });
   } catch (err) {
