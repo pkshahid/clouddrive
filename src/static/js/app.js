@@ -2072,8 +2072,12 @@ async function renderHost() {
       renderHost();
     });
     $$('.drv-umount', c).forEach(b => b.onclick = async () => {
-      await api('/api/admin/host/drives/unmount', { method: 'POST', body: JSON.stringify({ name: b.dataset.n }) });
-      toast('Unmounted');
+      try {
+        await api('/api/admin/host/drives/unmount', { method: 'POST', body: JSON.stringify({ name: b.dataset.n }) });
+        toast('Unmounted');
+        const mnt = '/drives/' + b.dataset.n;
+        if (state.hostPath === mnt || state.hostPath?.startsWith(mnt + '/')) state.hostPath = '/drives';
+      } catch (e) { toast(e.message, true); }
       renderHost();
     });
     $('#h-up', c).onclick = () => { state.hostPath = d.parent; renderHost(); };
@@ -2095,6 +2099,12 @@ async function renderHost() {
       }
     });
   } catch (err) {
+    // stale path (drive unmounted, host dir removed) — fall back to root
+    if (state.hostPath && state.hostPath !== '/') {
+      state.hostPath = '/';
+      renderHost();
+      return;
+    }
     c.innerHTML = `<div class="empty-state"><h3>${esc(err.message)}</h3></div>`;
   }
 }
