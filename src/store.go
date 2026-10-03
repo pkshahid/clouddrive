@@ -165,6 +165,87 @@ func (s *Store) SetDownloadLimit(n int) error {
 	return err
 }
 
+// SiteHost is the configured public base URL/host used in CDN URLs.
+// Empty means "derive from the request host".
+func (s *Store) SiteHost() string {
+	v := ""
+	s.db.QueryRow(`SELECT value FROM settings WHERE key='site_host'`).Scan(&v)
+	return strings.TrimSpace(v)
+}
+
+// SetSiteHost updates the public base URL/host ("" clears to auto).
+func (s *Store) SetSiteHost(v string) error {
+	_, err := s.db.Exec(`INSERT INTO settings (key, value) VALUES ('site_host', $1)
+		ON CONFLICT (key) DO UPDATE SET value=excluded.value`, strings.TrimSpace(v))
+	return err
+}
+
+// ---------- CDN objects ----------
+
+type CDNObject struct {
+	ID          int64     `json:"id"`
+	OwnerID     int64     `json:"owner_id"`
+	Key         string    `json:"key"`
+	Name        string    `json:"name"`
+	MimeType    string    `json:"mime_type"`
+	Size        int64     `json:"size"`
+	StoragePath string    `json:"-"`
+	URL         string    `json:"url,omitempty"`
+	CreatedAt   time.Time `json:"created_at"`
+}
+
+func (s *Store) CreateCDNObject(ownerID int64, key, name, mime string, size int64, storagePath string) (*CDNObject, error) {
+	var o CDNObject
+	err := s.db.QueryRow(`INSERT INTO cdn_objects (owner_id, obj_key, name, mime_type, size, storage_path)
+		VALUES ($1,$2,$3,$4,$5,$6)
+		RETURNING id, owner_id, obj_key, name, mime_type, size, storage_path, created_at`,
+		ownerID, key, name, mime, size, storagePath).
+		Scan(&o.ID, &o.OwnerID, &o.Key, &o.Name, &o.MimeType, &o.Size, &o.StoragePath, &o.CreatedAt)
+	if err != nil {
+		return nil, err
+	}
+	return &o, nil
+}
+
+func (s *Store) ListCDNObjects(ownerID int64) ([]CDNObject, error) {
+	rows, err := s.db.Query(`SELECT id, owner_id, obj_key, name, mime_type, size, storage_path, created_at
+		FROM cdn_objects WHERE owner_id=$1 ORDER BY created_at DESC`, ownerID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []CDNObject
+	for rows.Next() {
+		var o CDNObject
+		if err := rows.Scan(&o.ID, &o.OwnerID, &o.Key, &o.Name, &o.MimeType, &o.Size, &o.StoragePath, &o.CreatedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, o)
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) GetCDNObjectByKey(key string) (*CDNObject, error) {
+	var o CDNObject
+	err := s.db.QueryRow(`SELECT id, owner_id, obj_key, name, mime_type, size, storage_path, created_at
+		FROM cdn_objects WHERE obj_key=$1`, key).
+		Scan(&o.ID, &o.OwnerID, &o.Key, &o.Name, &o.MimeType, &o.Size, &o.StoragePath, &o.CreatedAt)
+	return &o, err
+}
+
+func (s *Store) GetCDNObject(id int64) (*CDNObject, error) {
+	var o CDNObject
+	err := s.db.QueryRow(`SELECT id, owner_id, obj_key, name, mime_type, size, storage_path, created_at
+		FROM cdn_objects WHERE id=$1`, id).
+		Scan(&o.ID, &o.OwnerID, &o.Key, &o.Name, &o.MimeType, &o.Size, &o.StoragePath, &o.CreatedAt)
+	return &o, err
+}
+
+func (s *Store) DeleteCDNObject(id int64) error {
+	_, err := s.db.Exec(`DELETE FROM cdn_objects WHERE id=$1`, id)
+	return err
+}
+
 // loadStorageDir resolves: STORAGE_DIR env > settings table > default.
 func (s *Store) loadStorageDir() error {
 	dir := os.Getenv("STORAGE_DIR")
@@ -338,6 +419,17 @@ func (s *Store) migrate() error {
 	CREATE INDEX IF NOT EXISTS idx_downloads_owner ON downloads(owner_id);
 	ALTER TABLE downloads ADD COLUMN IF NOT EXISTS storage_path TEXT NOT NULL DEFAULT '';
 	ALTER TABLE downloads ADD COLUMN IF NOT EXISTS mime_type TEXT NOT NULL DEFAULT '';
+	CREATE TABLE IF NOT EXISTS cdn_objects (
+		id BIGSERIAL PRIMARY KEY,
+		owner_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+		obj_key TEXT UNIQUE NOT NULL,
+		name TEXT NOT NULL,
+		mime_type TEXT NOT NULL DEFAULT '',
+		size BIGINT NOT NULL DEFAULT 0,
+		storage_path TEXT NOT NULL DEFAULT '',
+		created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+	);
+	CREATE INDEX IF NOT EXISTS idx_cdn_owner ON cdn_objects(owner_id);
 	`
 	_, err := s.db.Exec(schema)
 	return err

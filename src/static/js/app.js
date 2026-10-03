@@ -293,7 +293,8 @@ $('#btn-account').onclick = e => {
 /* ---------------- navigation ---------------- */
 const TITLES = {
   drive: 'My Drive', shared: 'Shared with me', spaces: 'Shared Spaces', gallery: 'Gallery',
-  links: 'My Links', downloads: 'Downloads', 'admin-overview': 'Overview', 'admin-users': 'Users',
+  links: 'My Links', downloads: 'Downloads', cdn: 'CDN',
+  'admin-overview': 'Overview', 'admin-users': 'Users',
   'admin-storage': 'Storage', 'admin-host': 'Host files',
 };
 function navigate(section, folderId = null) {
@@ -320,6 +321,7 @@ function applyNav(h) {
   else if (sec === 'gallery') renderGallery();
   else if (sec === 'links') renderMyLinks();
   else if (sec === 'downloads') renderDownloads();
+  else if (sec === 'cdn') renderCDN();
   else if (sec === 'admin-overview') renderAdminOverview();
   else if (sec === 'admin-users') renderAdminUsers();
   else if (sec === 'admin-storage') renderAdminStorage();
@@ -1066,6 +1068,102 @@ async function renderDownloads() {
   };
   await paint();
   dlTimer = setInterval(paint, 1500);
+}
+
+/* ---------------- CDN ---------------- */
+function cdnUpload(fileList) {
+  const files = [...fileList];
+  if (!files.length) return;
+  const bar = document.createElement('div');
+  bar.className = 'upload-bar';
+  bar.innerHTML = `<div class="up-title">Publishing ${files.length} file${files.length > 1 ? 's' : ''}…</div>
+    <div class="progress"><div style="width:0%"></div></div>`;
+  document.body.appendChild(bar);
+  const fd = new FormData();
+  files.forEach(f => fd.append('files', f));
+  const xhr = new XMLHttpRequest();
+  xhr.open('POST', '/api/cdn');
+  xhr.upload.onprogress = e => {
+    if (e.lengthComputable) $('.progress > div', bar).style.width = (e.loaded / e.total * 100) + '%';
+  };
+  xhr.onload = () => {
+    bar.remove();
+    if (xhr.status === 200) {
+      const n = (JSON.parse(xhr.responseText).items || []).length;
+      toast(`${n} file${n === 1 ? '' : 's'} published to CDN`);
+      renderCDN();
+    } else {
+      try { toast(JSON.parse(xhr.responseText).error || 'Upload failed', true); }
+      catch { toast('Upload failed', true); }
+    }
+  };
+  xhr.onerror = () => { bar.remove(); toast('Upload failed', true); };
+  xhr.send(fd);
+}
+
+async function renderCDN() {
+  const c = $('#content');
+  c.innerHTML = '<div class="empty-state">Loading…</div>';
+  try {
+    const d = await api('/api/cdn');
+    const items = d.items || [];
+    const isAdmin = state.user.role === 'admin';
+    c.innerHTML = `
+      <div class="sec-head">
+        <span style="min-width:0">Base URL: <code style="word-break:break-all">${esc(d.base_url)}</code>
+          ${d.site_host ? '' : '<span class="slabel">(auto — request host)</span>'}</span>
+        <span style="display:flex;gap:8px">
+          ${isAdmin ? '<button class="btn" id="cdn-base">Set base URL</button>' : ''}
+          <button class="btn btn-primary" id="cdn-up">${ICONS.upload} Upload files</button>
+        </span>
+      </div>
+      ${items.length ? `<div class="file-table">
+        <div class="file-row head" style="grid-template-columns:34px 1.2fr 1.6fr 90px 130px 110px">
+          <span></span><span>Name</span><span>CDN URL</span><span>Size</span><span>Published</span><span></span></div>
+        ${items.map(o => `<div class="file-row" data-id="${o.id}" style="grid-template-columns:34px 1.2fr 1.6fr 90px 130px 110px">
+          <span class="ficon">${fileIcon({ name: o.name, mime_type: o.mime_type })}</span>
+          <span class="fname" title="${esc(o.name)}">${esc(o.name)}</span>
+          <span class="fcell lurl" title="${esc(o.url)}"><a href="${esc(o.url)}" target="_blank" rel="noopener" style="color:var(--accent-dark)">${esc(o.url)}</a></span>
+          <span class="fcell">${fmtSize(o.size)}</span>
+          <span class="fcell">${fmtDate(o.created_at)}</span>
+          <span style="display:flex;gap:2px">
+            <button class="icon-btn cdn-copy" data-url="${esc(o.url)}" title="Copy URL">${ICONS.link}</button>
+            <a class="icon-btn" href="${esc(o.url)}?download=1" title="Download">${ICONS.download}</a>
+            <button class="icon-btn cdn-del" title="Delete">${ICONS.trash}</button>
+          </span>
+        </div>`).join('')}
+      </div>
+      <p class="slabel" style="margin-top:10px">Objects are public — anyone with the URL can fetch them. <code>?download=1</code> forces an attachment download.</p>`
+      : `<div class="empty-state">${ICONS.file}<h3>No CDN objects</h3>
+          <p>Upload files to publish them at a public URL</p>
+          <button class="btn btn-primary" id="cdn-up">${ICONS.upload} Upload files</button></div>`}`;
+    $$('#cdn-up', c).forEach(b => b.onclick = () => {
+      const fi = document.createElement('input');
+      fi.type = 'file'; fi.multiple = true;
+      fi.onchange = () => { if (fi.files.length) cdnUpload(fi.files); };
+      fi.click();
+    });
+    const baseBtn = $('#cdn-base', c);
+    if (baseBtn) baseBtn.onclick = () =>
+      promptModal('CDN base URL', 'Site host / base URL (empty = use request host)', d.site_host || '', async v => {
+        await api('/api/admin/settings', { method: 'PUT', body: JSON.stringify({ site_host: v.trim() }) });
+        toast('Base URL updated');
+        renderCDN();
+      });
+    $$('.cdn-copy', c).forEach(b => b.onclick = () =>
+      navigator.clipboard.writeText(b.dataset.url).then(() => toast('CDN URL copied')));
+    $$('.cdn-del', c).forEach(b => b.onclick = async () => {
+      const row = b.closest('.file-row');
+      const o = items.find(x => x.id === +row.dataset.id);
+      confirmModal('Delete object', `Delete "${o.name}"? Its public URL will stop working.`, async () => {
+        await api(`/api/cdn/${o.id}`, { method: 'DELETE' });
+        toast('Deleted');
+        renderCDN();
+      });
+    });
+  } catch (err) {
+    c.innerHTML = `<div class="empty-state"><h3>${esc(err.message)}</h3></div>`;
+  }
 }
 
 // drag & drop

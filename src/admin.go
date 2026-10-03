@@ -166,14 +166,16 @@ func (s *Server) handleAdminSettings(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]any{
 		"registration_enabled": s.store.RegistrationEnabled(),
 		"download_limit":       s.store.DownloadLimit(),
+		"site_host":            s.store.SiteHost(),
 	})
 }
 
-// PUT /api/admin/settings {registration_enabled?, download_limit?}
+// PUT /api/admin/settings {registration_enabled?, download_limit?, site_host?}
 func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 	var in struct {
-		RegistrationEnabled *bool `json:"registration_enabled"`
-		DownloadLimit       *int  `json:"download_limit"`
+		RegistrationEnabled *bool   `json:"registration_enabled"`
+		DownloadLimit       *int    `json:"download_limit"`
+		SiteHost            *string `json:"site_host"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
 		writeErr(w, 400, "bad request")
@@ -191,9 +193,21 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	if in.SiteHost != nil {
+		v := strings.TrimSpace(*in.SiteHost)
+		if len(v) > 255 || strings.ContainsAny(v, " \t\r\n'\"") {
+			writeErr(w, 400, "invalid site host")
+			return
+		}
+		if err := s.store.SetSiteHost(v); err != nil {
+			writeErr(w, 500, "failed")
+			return
+		}
+	}
 	writeJSON(w, 200, map[string]any{
 		"registration_enabled": s.store.RegistrationEnabled(),
 		"download_limit":       s.store.DownloadLimit(),
+		"site_host":            s.store.SiteHost(),
 	})
 }
 
