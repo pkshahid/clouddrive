@@ -91,7 +91,9 @@ label input, label select { margin-top: 5px; font-weight: 400; color: var(--text
 .nav-label { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .8px;
   color: var(--muted); padding: 4px 12px 6px; }
 .sidebar-foot { margin-top: auto; padding-top: 14px; border-top: 1px solid var(--border); }
-.user-chip { display: flex; align-items: center; gap: 10px; padding: 6px 4px; }
+.user-chip { display: flex; align-items: center; gap: 10px; padding: 6px 6px;
+  border-radius: 10px; cursor: pointer; transition: .13s; }
+.user-chip:hover { background: #f0f2f8; }
 .avatar { width: 36px; height: 36px; border-radius: 50%; background: var(--accent); color: #fff;
   display: flex; align-items: center; justify-content: center; font-weight: 700; font-size: 15px;
   text-transform: uppercase; flex-shrink: 0; }
@@ -241,6 +243,7 @@ label input, label select { margin-top: 5px; font-weight: 400; color: var(--text
 .ctx-menu button svg { width: 16px; height: 16px; color: var(--muted); }
 .ctx-menu button.danger svg { color: var(--danger); }
 .ctx-sep { height: 1px; background: var(--border); margin: 5px 8px; }
+.ctx-head { font-size: 11.5px; font-weight: 600; color: var(--muted); padding: 7px 12px 3px; }
 
 /* ---------- lightbox ---------- */
 .lightbox { position: fixed; inset: 0; background: rgba(8,10,18,.92); z-index: 300;

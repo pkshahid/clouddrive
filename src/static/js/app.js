@@ -83,6 +83,7 @@ const ICONS = {
   pause: `<svg viewBox="0 0 24 24"><path fill="currentColor" d="M6 19h4V5H6v14zm8-14v14h4V5h-4z"/></svg>`,
   stop: `<svg viewBox="0 0 24 24"><path fill="currentColor" d="M6 6h12v12H6z"/></svg>`,
   retry: `<svg viewBox="0 0 24 24"><path fill="currentColor" d="M17.65 6.35A8 8 0 1 0 19.73 14h-2.08A6 6 0 1 1 12 6c1.66 0 3.14.69 4.22 1.78L13 11h7V4l-2.35 2.35z"/></svg>`,
+  logout: `<svg viewBox="0 0 24 24"><path fill="currentColor" d="M16 13v-2H7V8l-5 4 5 4v-3zM20 3H10v2h10v14H10v2h10a2 2 0 0 0 2-2V5a2 2 0 0 0-2-2z"/></svg>`,
   x: `<svg viewBox="0 0 24 24"><path fill="currentColor" d="M19 6.41L17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>`,
   chevL: `<svg viewBox="0 0 24 24"><path fill="currentColor" d="M15.41 7.41L14 6l-6 6 6 6 1.41-1.41L10.83 12z"/></svg>`,
   chevR: `<svg viewBox="0 0 24 24"><path fill="currentColor" d="M10 6L8.59 7.41 13.17 12l-4.58 4.59L10 18l6-6z"/></svg>`,
@@ -157,6 +158,7 @@ function ctxMenu(x, y, entries) {
   ctxEl.className = 'ctx-menu';
   ctxEl.innerHTML = entries.map((e, i) =>
     e === '-' ? '<div class="ctx-sep"></div>'
+      : e.head ? `<div class="ctx-head">${esc(e.label)}</div>`
       : `<button data-i="${i}" class="${e.danger ? 'danger' : ''}">${e.icon || ''}${esc(e.label)}</button>`).join('');
   $('#ctx-root').appendChild(ctxEl);
   const r = ctxEl.getBoundingClientRect();
@@ -258,10 +260,30 @@ $('#login-form').addEventListener('submit', async e => {
     errEl.classList.remove('hidden');
   }
 });
-$('#btn-logout').onclick = async () => {
+async function doLogout() {
   await api('/api/logout', { method: 'POST' });
   state.user = null;
   showLogin();
+}
+// user chip opens an account dropdown
+$('#user-chip').onclick = e => {
+  e.stopPropagation();
+  const u = state.user;
+  if (!u) return;
+  const r = e.currentTarget.getBoundingClientRect();
+  ctxMenu(r.left, r.top, [
+    { head: true, label: `@${u.username} · ${u.role}` },
+    '-',
+    { label: 'Downloads', icon: ICONS.download, fn: () => navigate('downloads') },
+    { label: 'My links', icon: ICONS.link, fn: () => navigate('links') },
+    '-',
+    { label: 'Sign out', icon: ICONS.logout, danger: true, fn: doLogout },
+  ]);
+  // open upward above the chip
+  if (ctxEl) {
+    const h = ctxEl.getBoundingClientRect().height;
+    ctxEl.style.top = Math.max(8, r.top - h - 6) + 'px';
+  }
 };
 
 /* ---------------- navigation ---------------- */
