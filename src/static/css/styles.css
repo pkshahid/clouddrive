@@ -63,6 +63,9 @@ label input, label select { margin-top: 5px; font-weight: 400; color: var(--text
 .login-logo { display: flex; align-items: center; gap: 10px; }
 .login-logo h1 { font-size: 22px; font-weight: 700; letter-spacing: -.3px; }
 .login-sub { color: var(--muted); margin: 6px 0 24px; font-size: 13.5px; }
+.login-alt { margin: 14px 0 0; font-size: 13.5px; }
+.login-alt a { color: var(--accent); cursor: pointer; text-decoration: none; }
+.login-alt a:hover { text-decoration: underline; }
 
 /* ---------- layout ---------- */
 .app { display: flex; height: 100vh; overflow: hidden; }

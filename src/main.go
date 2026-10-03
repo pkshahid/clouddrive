@@ -41,6 +41,8 @@ func main() {
 	mux := http.NewServeMux()
 
 	// Auth
+	mux.HandleFunc("GET /api/config", s.handleConfig)
+	mux.HandleFunc("POST /api/register", s.handleRegister)
 	mux.HandleFunc("POST /api/login", s.handleLogin)
 	mux.HandleFunc("POST /api/logout", s.handleLogout)
 	mux.HandleFunc("GET /api/me", s.handleMe)
@@ -83,6 +85,8 @@ func main() {
 	mux.HandleFunc("POST /api/admin/users", s.requireAdmin(s.handleCreateUser))
 	mux.HandleFunc("PATCH /api/admin/users/{id}", s.requireAdmin(s.handleUpdateUser))
 	mux.HandleFunc("DELETE /api/admin/users/{id}", s.requireAdmin(s.handleDeleteUser))
+	mux.HandleFunc("GET /api/admin/settings", s.requireAdmin(s.handleAdminSettings))
+	mux.HandleFunc("PUT /api/admin/settings", s.requireAdmin(s.handleUpdateSettings))
 	mux.HandleFunc("GET /api/admin/stats", s.requireAdmin(s.handleStats))
 	mux.HandleFunc("GET /api/admin/users/{id}/files", s.requireAdmin(s.handleAdminUserFiles))
 	mux.HandleFunc("GET /api/admin/storage", s.requireAdmin(s.handleStorageInfo))

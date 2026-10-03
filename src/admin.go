@@ -154,6 +154,29 @@ func (s *Server) handleAdminUserFiles(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]any{"items": items, "breadcrumb": crumbs, "permission": "owner"})
 }
 
+// GET /api/admin/settings — global feature flags
+func (s *Server) handleAdminSettings(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, 200, map[string]bool{"registration_enabled": s.store.RegistrationEnabled()})
+}
+
+// PUT /api/admin/settings {registration_enabled}
+func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		RegistrationEnabled *bool `json:"registration_enabled"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
+		writeErr(w, 400, "bad request")
+		return
+	}
+	if in.RegistrationEnabled != nil {
+		if err := s.store.SetRegistrationEnabled(*in.RegistrationEnabled); err != nil {
+			writeErr(w, 500, "failed")
+			return
+		}
+	}
+	writeJSON(w, 200, map[string]bool{"registration_enabled": s.store.RegistrationEnabled()})
+}
+
 // GET /api/admin/stats
 func (s *Server) handleStats(w http.ResponseWriter, r *http.Request) {
 	st, err := s.store.Stats()

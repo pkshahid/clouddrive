@@ -171,7 +171,52 @@ function ctxMenu(x, y, entries) {
 function showLogin() {
   $('#app').classList.add('hidden');
   $('#login-view').classList.remove('hidden');
+  showAuthForm('login');
+  api('/api/config').then(d => {
+    $('#login-alt').classList.toggle('hidden', !d.registration);
+  }).catch(() => {});
 }
+function showAuthForm(which) {
+  const reg = which === 'register';
+  $('#login-form').classList.toggle('hidden', reg);
+  $('#register-form').classList.toggle('hidden', !reg);
+  $('#login-sub').textContent = reg ? 'Create your account' : 'Sign in to your account';
+  $('#auth-toggle').textContent = reg ? '← Back to sign in' : 'Create an account';
+  $('#login-error').classList.add('hidden');
+  $('#reg-error').classList.add('hidden');
+  (reg ? $('#reg-username') : $('#login-username')).focus();
+}
+$('#auth-toggle').onclick = e => {
+  e.preventDefault();
+  showAuthForm($('#register-form').classList.contains('hidden') ? 'register' : 'login');
+};
+$('#register-form').addEventListener('submit', async e => {
+  e.preventDefault();
+  const errEl = $('#reg-error');
+  errEl.classList.add('hidden');
+  const p1 = $('#reg-password').value, p2 = $('#reg-password2').value;
+  if (p1 !== p2) {
+    errEl.textContent = 'Passwords do not match';
+    errEl.classList.remove('hidden');
+    return;
+  }
+  try {
+    const d = await api('/api/register', {
+      method: 'POST',
+      body: JSON.stringify({
+        username: $('#reg-username').value.trim(),
+        display_name: $('#reg-name').value.trim(),
+        password: p1,
+      }),
+    });
+    state.user = d.user;
+    $('#register-form').reset();
+    showApp();
+  } catch (err) {
+    errEl.textContent = err.message;
+    errEl.classList.remove('hidden');
+  }
+});
 function showApp() {
   $('#login-view').classList.add('hidden');
   $('#app').classList.remove('hidden');
@@ -1089,11 +1134,16 @@ async function renderAdminUsers() {
   try {
     const d = await api('/api/admin/users');
     const users = d.items || [];
+    const cfg = await api('/api/admin/settings').catch(() => ({ registration_enabled: true }));
     c.innerHTML = `
       <div style="display:flex;justify-content:space-between;align-items:center;margin:8px 0 14px">
         <div class="section-title" style="margin:0">User accounts</div>
         <button class="btn btn-primary" id="au-new">+ New user</button>
       </div>
+      <label style="display:flex;align-items:center;gap:8px;font-size:13.5px;margin-bottom:14px;cursor:pointer">
+        <input type="checkbox" id="au-reg" ${cfg.registration_enabled ? 'checked' : ''}>
+        Allow public sign-up — visitors can create their own account from the sign-in page
+      </label>
       <div class="admin-table">
         <div class="admin-row head"><span></span><span>User</span><span>Username</span><span>Role</span><span>Storage</span><span>Joined</span><span></span></div>
         ${users.map(u => `<div class="admin-row" data-id="${u.id}">
@@ -1107,6 +1157,12 @@ async function renderAdminUsers() {
         </div>`).join('')}
       </div>`;
     $('#au-new', c).onclick = () => newUserDialog();
+    $('#au-reg', c).onchange = async e => {
+      try {
+        await api('/api/admin/settings', { method: 'PUT', body: JSON.stringify({ registration_enabled: e.target.checked }) });
+        toast(`Public sign-up ${e.target.checked ? 'enabled' : 'disabled'}`);
+      } catch (err) { toast(err.message, true); e.target.checked = !e.target.checked; }
+    };
     $$('.admin-row[data-id]', c).forEach(row => {
       const u = users.find(x => x.id === +row.dataset.id);
       $('.u-browse', row).onclick = () => browseUserFiles(u);

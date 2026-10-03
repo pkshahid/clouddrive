@@ -16,7 +16,7 @@
       <svg viewBox="0 0 24 24" width="44" height="44"><path fill="#4f7cff" d="M7 18a5 5 0 0 1-.9-9.92A7 7 0 0 1 19.5 9.6 4.5 4.5 0 0 1 18.5 18H7z"/></svg>
       <h1>CloudDrive</h1>
     </div>
-    <p class="login-sub">Sign in to your account</p>
+    <p class="login-sub" id="login-sub">Sign in to your account</p>
     <form id="login-form">
       <label>Username
         <input id="login-username" type="text" autocomplete="username" required autofocus>
@@ -27,6 +27,23 @@
       <div id="login-error" class="form-error hidden"></div>
       <button type="submit" class="btn btn-primary btn-block">Sign in</button>
     </form>
+    <form id="register-form" class="hidden">
+      <label>Display name
+        <input id="reg-name" type="text" autocomplete="name" placeholder="Optional">
+      </label>
+      <label>Username
+        <input id="reg-username" type="text" autocomplete="username" required>
+      </label>
+      <label>Password
+        <input id="reg-password" type="password" autocomplete="new-password" required>
+      </label>
+      <label>Confirm password
+        <input id="reg-password2" type="password" autocomplete="new-password" required>
+      </label>
+      <div id="reg-error" class="form-error hidden"></div>
+      <button type="submit" class="btn btn-primary btn-block">Create account</button>
+    </form>
+    <p class="login-alt hidden" id="login-alt"><a id="auth-toggle">Create an account</a></p>
   </div>
 </div>
 

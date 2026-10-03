@@ -48,6 +48,7 @@ DATABASE_URL="postgres://user:pass@127.0.0.1:5432/clouddrive?sslmode=disable" ./
 - `ADMIN_USER` / `ADMIN_PASS` — superadmin seeded on first run (default `admin` / `admin123`)
 - `POSTGRES_DB` / `POSTGRES_USER` / `POSTGRES_PASSWORD` / `PGDATA` — container-internal DB knobs
 - `STORAGE_DIR` — pins the blob storage path (disables the admin UI's storage switcher). Without it, admins pick the path under Admin → Storage; choice persists in the `settings` table.
+- `settings` table also holds `registration_enabled` (default on): `POST /api/register` creates a regular user + session (rate-limited 10/hr/IP); `GET /api/config` exposes it to the login page; admins toggle it under Admin → Users or `PUT /api/admin/settings`.
 - To expose a host disk in the container, bind-mount it (`-v /mnt/mydisk:/mnt/mydisk`) and ensure it's writable by uid 70 (postgres user); then select it in Admin → Storage.
 
 ## Layout

@@ -121,6 +121,24 @@ func (s *Store) StorageDir() string {
 // StorageLocked reports whether the storage dir is pinned by STORAGE_DIR env.
 func (s *Store) StorageLocked() bool { return os.Getenv("STORAGE_DIR") != "" }
 
+// RegistrationEnabled reports whether public sign-up is open (default true).
+func (s *Store) RegistrationEnabled() bool {
+	v := ""
+	s.db.QueryRow(`SELECT value FROM settings WHERE key='registration_enabled'`).Scan(&v)
+	return v != "0"
+}
+
+// SetRegistrationEnabled toggles public sign-up.
+func (s *Store) SetRegistrationEnabled(on bool) error {
+	v := "0"
+	if on {
+		v = "1"
+	}
+	_, err := s.db.Exec(`INSERT INTO settings (key, value) VALUES ('registration_enabled', $1)
+		ON CONFLICT (key) DO UPDATE SET value=excluded.value`, v)
+	return err
+}
+
 // loadStorageDir resolves: STORAGE_DIR env > settings table > default.
 func (s *Store) loadStorageDir() error {
 	dir := os.Getenv("STORAGE_DIR")
