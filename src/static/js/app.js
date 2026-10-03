@@ -80,6 +80,9 @@ const ICONS = {
   paste: `<svg viewBox="0 0 24 24"><path fill="currentColor" d="M19 2h-4.18C14.4.84 13.3 0 12 0c-1.3 0-2.4.84-2.82 2H5a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V4a2 2 0 0 0-2-2zm-7 0c.55 0 1 .45 1 1s-.45 1-1 1-1-.45-1-1 .45-1 1-1zm7 18H5V4h2v3h10V4h2v16z"/></svg>`,
   users: `<svg viewBox="0 0 24 24"><path fill="currentColor" d="M16 11c1.66 0 3-1.34 3-3s-1.34-3-3-3-3 1.34-3 3 1.34 3 3 3zm-8 0c1.66 0 3-1.34 3-3S9.66 5 8 5 5 6.34 5 8s1.34 3 3 3zm0 2c-2.33 0-7 1.17-7 3.5V19h14v-2.5C15 14.17 10.33 13 8 13zm8 0c-.29 0-.62.02-.97.05 1.16.84 1.97 1.97 1.97 3.45V19h6v-2.5c0-2.33-4.67-3.5-7-3.5z"/></svg>`,
   play: `<svg viewBox="0 0 24 24"><path fill="currentColor" d="M8 5v14l11-7z"/></svg>`,
+  pause: `<svg viewBox="0 0 24 24"><path fill="currentColor" d="M6 19h4V5H6v14zm8-14v14h4V5h-4z"/></svg>`,
+  stop: `<svg viewBox="0 0 24 24"><path fill="currentColor" d="M6 6h12v12H6z"/></svg>`,
+  retry: `<svg viewBox="0 0 24 24"><path fill="currentColor" d="M17.65 6.35A8 8 0 1 0 19.73 14h-2.08A6 6 0 1 1 12 6c1.66 0 3.14.69 4.22 1.78L13 11h7V4l-2.35 2.35z"/></svg>`,
   x: `<svg viewBox="0 0 24 24"><path fill="currentColor" d="M19 6.41L17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>`,
   chevL: `<svg viewBox="0 0 24 24"><path fill="currentColor" d="M15.41 7.41L14 6l-6 6 6 6 1.41-1.41L10.83 12z"/></svg>`,
   chevR: `<svg viewBox="0 0 24 24"><path fill="currentColor" d="M10 6L8.59 7.41 13.17 12l-4.58 4.59L10 18l6-6z"/></svg>`,
@@ -262,7 +265,7 @@ $('#btn-logout').onclick = async () => {
 /* ---------------- navigation ---------------- */
 const TITLES = {
   drive: 'My Drive', shared: 'Shared with me', spaces: 'Shared Spaces', gallery: 'Gallery',
-  links: 'My Links', 'admin-overview': 'Overview', 'admin-users': 'Users',
+  links: 'My Links', downloads: 'Downloads', 'admin-overview': 'Overview', 'admin-users': 'Users',
   'admin-storage': 'Storage',
 };
 function navigate(section, folderId = null) {
@@ -279,6 +282,7 @@ function applyNav(h) {
   closeSidebar();
   $$('.nav-item').forEach(n => n.classList.toggle('active', n.dataset.nav === h.n));
   const sec = state.section;
+  if (sec !== 'downloads' && dlTimer) { clearInterval(dlTimer); dlTimer = null; }
   $('#toolbar').style.display = sec === 'drive' ? 'flex' : 'none';
   $('#search-box').style.display = sec === 'drive' ? 'flex' : 'none';
   $('#view-toggle').style.display = ['drive', 'shared'].includes(sec) ? 'flex' : 'none';
@@ -287,6 +291,7 @@ function applyNav(h) {
   else if (sec === 'spaces') renderSpaces();
   else if (sec === 'gallery') renderGallery();
   else if (sec === 'links') renderMyLinks();
+  else if (sec === 'downloads') renderDownloads();
   else if (sec === 'admin-overview') renderAdminOverview();
   else if (sec === 'admin-users') renderAdminUsers();
   else if (sec === 'admin-storage') renderAdminStorage();
@@ -336,7 +341,7 @@ $('#btn-new').onclick = e => {
     { label: 'New shared space', icon: ICONS.cloud, fn: () => newSpaceDialog() },
     { label: 'Download from URL…', icon: ICONS.download, fn: () => downloadFromUrlDialog() },
     '-',
-    { label: 'Downloads…', icon: ICONS.download, fn: () => downloadsPanel() },
+    { label: 'Downloads…', icon: ICONS.download, fn: () => navigate('downloads') },
   ]);
 };
 
@@ -906,8 +911,9 @@ function newFolderDialog() {
 
 /* ---------------- remote downloads ---------------- */
 function downloadFromUrlDialog() {
+  const parentId = state.section === 'drive' ? state.folderId : null;
   const where = state.browseUser ? `@${esc(state.browseUser.username)}'s Drive`
-    : state.breadcrumb.length ? esc(state.breadcrumb[state.breadcrumb.length - 1].name) : 'My Drive';
+    : parentId && state.breadcrumb.length ? esc(state.breadcrumb[state.breadcrumb.length - 1].name) : 'My Drive';
   const bd = openModal(`${modalHead('Download from URL')}
     <div class="modal-body">
       <label>File link<input id="du-url" type="url" placeholder="https://example.com/file.zip" autocomplete="off"></label>
@@ -923,65 +929,92 @@ function downloadFromUrlDialog() {
     const u = inp.value.trim();
     if (!u) return;
     try {
-      await api('/api/downloads', { method: 'POST', body: JSON.stringify({ url: u, parent_id: state.folderId }) });
+      await api('/api/downloads', { method: 'POST', body: JSON.stringify({ url: u, parent_id: parentId }) });
       bd.close();
-      downloadsPanel();
+      navigate('downloads');
     } catch (err) { toast(err.message, true); }
   };
   $('#du-go', bd).onclick = go;
   inp.onkeydown = e => { if (e.key === 'Enter') go(); };
 }
 
-async function downloadsPanel() {
-  const bd = openModal(`${modalHead('Downloads')}
-    <div class="modal-body"><div id="dl-list" style="max-height:60vh;overflow-y:auto"><p style="color:var(--muted)">Loading…</p></div></div>`,
-    { width: 560 });
+/* ---------------- downloads page ---------------- */
+let dlTimer = null;
 
-  async function refresh() {
+const DL_STATUS = {
+  queued: ['Queued', 'viewer'], running: ['Downloading', 'editor'],
+  pause_requested: ['Pausing…', 'viewer'], paused: ['Paused', 'viewer'],
+  done: ['Done', 'editor'], error: ['Failed', 'admin'], cancelled: ['Cancelled', 'viewer'],
+};
+
+async function renderDownloads() {
+  const c = $('#content');
+  const paint = async () => {
     let d;
-    try { d = await api('/api/downloads'); } catch { return; }
-    if (!bd.isConnected) return; // modal was closed
-    const list = $('#dl-list', bd);
-    if (!d.items.length) {
-      list.innerHTML = '<p style="color:var(--muted);font-size:13px">No downloads yet — use + New → Download from URL.</p>';
+    try { d = await api('/api/downloads'); } catch (err) {
+      if (state.section === 'downloads') c.innerHTML = `<div class="empty-state"><h3>${esc(err.message)}</h3></div>`;
       return;
     }
-    list.innerHTML = d.items.map(x => {
-      const pct = x.total_bytes > 0 ? Math.min(100, Math.round(x.downloaded_bytes * 100 / x.total_bytes)) : null;
-      const sizeStr = x.total_bytes > 0
-        ? `${fmtSize(x.downloaded_bytes)} / ${fmtSize(x.total_bytes)}`
-        : fmtSize(x.downloaded_bytes);
-      const status = { queued: 'Queued', running: `Downloading…${pct != null ? ' ' + pct + '%' : ''}`,
-        done: 'Done', error: 'Failed', cancelled: 'Cancelled' }[x.status] || x.status;
-      const pillCls = { queued: 'viewer', running: 'editor', done: 'editor', error: 'admin', cancelled: 'viewer' }[x.status];
-      return `<div class="dl-row" data-id="${x.id}">
-        <div class="dl-meta">
-          <div class="dl-name">${esc(x.filename || x.url)}</div>
-          <div style="font-size:11.5px;color:var(--muted)">${esc(x.status === 'error' ? (x.error || 'failed') : sizeStr)}</div>
-        </div>
-        ${x.status === 'running' ? `<div class="progress dl-progress"><div style="width:${pct ?? 0}%"></div></div>` : ''}
-        <span class="pill ${pillCls}">${esc(status)}</span>
-        ${x.status === 'done' && x.file_id ? `<button class="icon-btn dl-open" title="Open">${ICONS.eye}</button>` : ''}
-        <button class="icon-btn dl-act" title="${x.status === 'queued' || x.status === 'running' ? 'Cancel' : 'Remove'}">${ICONS.trash}</button>
-      </div>`;
-    }).join('');
-    $$('.dl-row', list).forEach(row => {
-      const x = d.items.find(i => i.id === +row.dataset.id);
-      $('.dl-act', row).onclick = async () => {
-        try {
-          await api(`/api/downloads/${x.id}`, { method: 'DELETE' });
-          refresh();
-        } catch (err) { toast(err.message, true); }
-      };
-      const openBtn = $('.dl-open', row);
-      if (openBtn) openBtn.onclick = () => { bd.close(); previewFile({ id: x.file_id, name: x.filename }); };
+    if (state.section !== 'downloads') return;
+    const items = d.items || [];
+    if (!items.length) {
+      c.innerHTML = `<div class="empty-state">${ICONS.download}
+        <h3>No downloads</h3><p>Use + New → Download from URL to fetch a file</p></div>`;
+      return;
+    }
+    const active = items.filter(x => ['queued', 'running', 'pause_requested'].includes(x.status));
+    c.innerHTML = `
+      <div class="sec-head">
+        <div>${items.length} download${items.length === 1 ? '' : 's'} · up to ${d.limit} at a time${active.length ? ` · ${active.length} active` : ''}</div>
+        <button class="btn" id="dl-new">${ICONS.download} Download from URL</button>
+      </div>
+      <div class="dl-page">${items.map(x => {
+        const pct = x.total_bytes > 0 ? Math.min(100, Math.round(x.downloaded_bytes * 100 / x.total_bytes)) : null;
+        const sizeStr = x.total_bytes > 0
+          ? `${fmtSize(x.downloaded_bytes)} / ${fmtSize(x.total_bytes)}${pct != null ? ` (${pct}%)` : ''}`
+          : fmtSize(x.downloaded_bytes);
+        const st = DL_STATUS[x.status] || [x.status, 'viewer'];
+        const status = x.status === 'running' && pct != null ? `Downloading ${pct}%` : st[0];
+        const inProg = ['running', 'paused', 'pause_requested'].includes(x.status);
+        const acts = [];
+        if (x.status === 'running' || x.status === 'queued')
+          acts.push(`<button class="icon-btn dl-pause" title="Pause">${ICONS.pause}</button>`);
+        if (x.status === 'paused')
+          acts.push(`<button class="icon-btn dl-resume" title="Resume">${ICONS.play}</button>`);
+        if (x.status === 'done' && x.file_id)
+          acts.push(`<button class="icon-btn dl-open" title="Open file">${ICONS.eye}</button>`);
+        if (x.status === 'error' || x.status === 'cancelled')
+          acts.push(`<button class="icon-btn dl-retry" title="Retry">${ICONS.retry}</button>`);
+        acts.push(`<button class="icon-btn dl-stop" title="${['queued', 'running', 'pause_requested', 'paused'].includes(x.status) ? 'Stop' : 'Remove'}">${x.status === 'done' ? ICONS.trash : ICONS.stop}</button>`);
+        return `<div class="dl-row" data-id="${x.id}">
+          <div class="dl-meta">
+            <div class="dl-name">${esc(x.filename || x.url)}</div>
+            <div class="dl-url">${esc(x.url)}</div>
+            <div class="dl-sub">${x.status === 'error' ? esc(x.error || 'failed') : esc(sizeStr)}</div>
+          </div>
+          ${inProg ? `<div class="progress dl-progress"><div style="width:${pct ?? 0}%"></div></div>` : ''}
+          <span class="pill ${st[1]}">${esc(status)}</span>
+          <span class="dl-acts">${acts.join('')}</span>
+        </div>`;
+      }).join('')}</div>`;
+
+    $('#dl-new', c).onclick = () => downloadFromUrlDialog();
+    $$('.dl-row', c).forEach(row => {
+      const x = items.find(i => i.id === +row.dataset.id);
+      const act = (fn) => async () => { try { await fn(); paint(); } catch (err) { toast(err.message, true); } };
+      const b = sel => $(sel, row);
+      if (b('.dl-pause')) b('.dl-pause').onclick = act(() => api(`/api/downloads/${x.id}/pause`, { method: 'POST' }));
+      if (b('.dl-resume')) b('.dl-resume').onclick = act(() => api(`/api/downloads/${x.id}/resume`, { method: 'POST' }));
+      if (b('.dl-stop')) b('.dl-stop').onclick = act(() => api(`/api/downloads/${x.id}`, { method: 'DELETE' }));
+      if (b('.dl-retry')) b('.dl-retry').onclick = act(async () => {
+        await api(`/api/downloads/${x.id}`, { method: 'DELETE' });
+        await api('/api/downloads', { method: 'POST', body: JSON.stringify({ url: x.url, parent_id: x.parent_id }) });
+      });
+      if (b('.dl-open')) b('.dl-open').onclick = () => previewFile({ id: x.file_id, name: x.filename });
     });
-  }
-  refresh();
-  const t = setInterval(() => {
-    if (!bd.isConnected) { clearInterval(t); return; }
-    refresh();
-  }, 1500);
+  };
+  await paint();
+  dlTimer = setInterval(paint, 1500);
 }
 
 // drag & drop

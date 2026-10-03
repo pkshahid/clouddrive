@@ -23,28 +23,32 @@ import (
 )
 
 type Download struct {
-	ID        int64      `json:"id"`
-	OwnerID   int64      `json:"owner_id"`
-	ParentID  *int64     `json:"parent_id"`
-	URL       string     `json:"url"`
-	Filename  string     `json:"filename"`
-	Status    string     `json:"status"` // queued, running, done, error, cancelled
-	Total     int64      `json:"total_bytes"`
-	Done      int64      `json:"downloaded_bytes"`
-	Error     string     `json:"error"`
-	FileID    *int64     `json:"file_id"`
-	CreatedAt time.Time  `json:"created_at"`
-	UpdatedAt time.Time  `json:"updated_at"`
+	ID        int64     `json:"id"`
+	OwnerID   int64     `json:"owner_id"`
+	ParentID  *int64    `json:"parent_id"`
+	URL       string    `json:"url"`
+	Filename  string    `json:"filename"`
+	Status    string    `json:"status"` // queued, running, pause_requested, paused, done, error, cancelled
+	Total     int64     `json:"total_bytes"`
+	Done      int64     `json:"downloaded_bytes"`
+	Error     string    `json:"error"`
+	FileID    *int64    `json:"file_id"`
+	CreatedAt time.Time `json:"created_at"`
+	UpdatedAt time.Time `json:"updated_at"`
+
+	StoragePath string `json:"-"` // partial blob, kept while paused
+	MimeType    string `json:"-"`
 }
 
 // ---------- store ----------
 
-const dlCols = `id, owner_id, parent_id, url, filename, status, total_bytes, downloaded_bytes, error, file_id, created_at, updated_at`
+const dlCols = `id, owner_id, parent_id, url, filename, status, total_bytes, downloaded_bytes, error, file_id, created_at, updated_at, storage_path, mime_type`
 
 func (s *Store) scanDownload(row interface{ Scan(...any) error }) (*Download, error) {
 	d := &Download{}
 	err := row.Scan(&d.ID, &d.OwnerID, &d.ParentID, &d.URL, &d.Filename, &d.Status,
-		&d.Total, &d.Done, &d.Error, &d.FileID, &d.CreatedAt, &d.UpdatedAt)
+		&d.Total, &d.Done, &d.Error, &d.FileID, &d.CreatedAt, &d.UpdatedAt,
+		&d.StoragePath, &d.MimeType)
 	if err != nil {
 		return nil, err
 	}
@@ -91,7 +95,25 @@ func (s *Store) MarkDownloadFailed(id int64, msg string) {
 }
 
 func (s *Store) MarkDownloadCancelled(id int64) {
-	s.db.Exec(`UPDATE downloads SET status='cancelled', updated_at=now() WHERE id=$1 AND status IN ('queued','running')`, id)
+	s.db.Exec(`UPDATE downloads SET status='cancelled', updated_at=now() WHERE id=$1 AND status IN ('queued','running','pause_requested','paused')`, id)
+}
+
+// PauseDownload requests a pause: running → pause_requested (worker finalizes),
+// queued → paused directly.
+func (s *Store) PauseDownload(id int64) {
+	s.db.Exec(`UPDATE downloads SET status='paused', updated_at=now() WHERE id=$1 AND status='queued'`, id)
+	s.db.Exec(`UPDATE downloads SET status='pause_requested', updated_at=now() WHERE id=$1 AND status='running'`, id)
+}
+
+// ResumeDownload requeues a paused download.
+func (s *Store) ResumeDownload(id int64) {
+	s.db.Exec(`UPDATE downloads SET status='queued', updated_at=now() WHERE id=$1 AND status='paused'`, id)
+}
+
+// ResetStuckDownloads requeues rows left active by a restart; the worker
+// resumes them from their partial files.
+func (s *Store) ResetStuckDownloads() {
+	s.db.Exec(`UPDATE downloads SET status='queued', updated_at=now() WHERE status IN ('running','pause_requested')`)
 }
 
 func (s *Store) ListDownloads(ownerID int64) ([]Download, error) {
@@ -224,40 +246,74 @@ func (s *Server) runDownload(ctx context.Context, id int64) {
 		fail(err)
 		return
 	}
+	resume := d.StoragePath != "" && d.Done > 0
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, d.URL, nil)
 	if err != nil {
 		fail(err)
 		return
 	}
 	req.Header.Set("User-Agent", "CloudDrive/1.0")
+	if resume {
+		req.Header.Set("Range", "bytes="+strconv.FormatInt(d.Done, 10)+"-")
+	}
 	resp, err := dlClient.Do(req)
 	if err != nil {
 		fail(err)
 		return
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusRequestedRangeNotSatisfiable && resume && d.Total > 0 && d.Done >= d.Total {
+		resp.Body.Close()
+		s.finalizeDownload(id, d, d.Done)
+		return
+	}
 	if resp.StatusCode >= 400 {
 		fail(errors.New("server returned " + resp.Status))
 		return
 	}
 
-	filename := dlFilename(resp, d.URL)
+	filename := d.Filename
+	if filename == "" {
+		filename = dlFilename(resp, d.URL)
+	}
+	mimeType := d.MimeType
+	if mimeType == "" {
+		mimeType = resp.Header.Get("Content-Type")
+		if mt, _, err := mime.ParseMediaType(mimeType); err == nil {
+			mimeType = mt
+		}
+	}
 	total := resp.ContentLength
+	if resume && resp.StatusCode == http.StatusPartialContent && total >= 0 {
+		total += d.Done
+	}
 	if total < 0 {
 		total = 0
 	}
-	s.store.db.Exec(`UPDATE downloads SET filename=$1, total_bytes=$2, updated_at=now() WHERE id=$3`,
-		filename, total, id)
 
-	storage := randToken(16)
+	storage := d.StoragePath
+	if storage == "" {
+		storage = randToken(16)
+	}
+	d.StoragePath, d.Filename, d.MimeType = storage, filename, mimeType
 	dst := filepath.Join(s.store.StorageDir(), storage)
-	f, err := os.Create(dst)
+
+	var f *os.File
+	var written int64
+	if resume && resp.StatusCode == http.StatusPartialContent {
+		f, err = os.OpenFile(dst, os.O_APPEND|os.O_WRONLY, 0o644)
+		written = d.Done
+	} else {
+		f, err = os.Create(dst)
+	}
 	if err != nil {
 		fail(err)
 		return
 	}
+	// persist metadata so a pause keeps everything needed to resume
+	s.store.db.Exec(`UPDATE downloads SET filename=$1, mime_type=$2, total_bytes=$3, storage_path=$4, downloaded_bytes=$5, updated_at=now() WHERE id=$6`,
+		filename, mimeType, total, storage, written, id)
 
-	var written int64
 	lastUpd := time.Now()
 	buf := make([]byte, 256*1024)
 	var copyErr error
@@ -287,20 +343,37 @@ func (s *Server) runDownload(ctx context.Context, id int64) {
 	}
 	f.Close()
 	if copyErr != nil {
+		if cur, cerr := s.store.GetDownload(id); cerr == nil {
+			switch cur.Status {
+			case "pause_requested":
+				// pause: keep the partial file, record progress
+				s.store.db.Exec(`UPDATE downloads SET status='paused', downloaded_bytes=$1, updated_at=now() WHERE id=$2`, written, id)
+				return
+			case "cancelled":
+				os.Remove(dst)
+				return
+			}
+		}
 		os.Remove(dst)
 		fail(copyErr)
 		return
 	}
+	s.finalizeDownload(id, d, written)
+}
 
-	mimeType := resp.Header.Get("Content-Type")
-	if mt, _, err := mime.ParseMediaType(mimeType); err == nil {
-		mimeType = mt
+// finalizeDownload turns a completed blob into a file record.
+func (s *Server) finalizeDownload(id int64, d *Download, written int64) {
+	dst := filepath.Join(s.store.StorageDir(), d.StoragePath)
+	filename := d.Filename
+	if filename == "" {
+		filename = "download-" + randToken(4)
 	}
+	mimeType := d.MimeType
 	name := s.store.uniqueChildName(d.OwnerID, d.ParentID, filename, false)
-	nf, err := s.store.CreateFile(d.OwnerID, d.ParentID, name, mimeType, written, storage)
+	nf, err := s.store.CreateFile(d.OwnerID, d.ParentID, name, mimeType, written, d.StoragePath)
 	if err != nil {
 		os.Remove(dst)
-		fail(err)
+		s.store.MarkDownloadFailed(id, err.Error())
 		return
 	}
 	s.store.MarkDownloadDone(id, nf.ID, written)
@@ -362,7 +435,55 @@ func (s *Server) handleListDownloads(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]any{"items": items, "limit": s.store.DownloadLimit()})
 }
 
-// DELETE /api/downloads/{id} — cancel if active, remove if finished
+// POST /api/downloads/{id}/pause — pause a queued or running download
+func (s *Server) handlePauseDownload(w http.ResponseWriter, r *http.Request) {
+	u := userFrom(r)
+	id, _ := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	d, err := s.store.GetDownload(id)
+	if err != nil {
+		writeErr(w, 404, "download not found")
+		return
+	}
+	if d.OwnerID != u.ID && u.Role != "admin" {
+		writeErr(w, 403, "not your download")
+		return
+	}
+	if d.Status != "queued" && d.Status != "running" {
+		writeErr(w, 400, "only active downloads can be paused")
+		return
+	}
+	s.store.PauseDownload(id)
+	dlMu.Lock()
+	if cancel, ok := dlCancels[id]; ok {
+		cancel()
+	}
+	dlMu.Unlock()
+	writeJSON(w, 200, map[string]bool{"ok": true})
+}
+
+// POST /api/downloads/{id}/resume — requeue a paused download
+func (s *Server) handleResumeDownload(w http.ResponseWriter, r *http.Request) {
+	u := userFrom(r)
+	id, _ := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	d, err := s.store.GetDownload(id)
+	if err != nil {
+		writeErr(w, 404, "download not found")
+		return
+	}
+	if d.OwnerID != u.ID && u.Role != "admin" {
+		writeErr(w, 403, "not your download")
+		return
+	}
+	if d.Status != "paused" {
+		writeErr(w, 400, "only paused downloads can be resumed")
+		return
+	}
+	s.store.ResumeDownload(id)
+	s.kickDownloads()
+	writeJSON(w, 200, map[string]bool{"ok": true})
+}
+
+// DELETE /api/downloads/{id} — stop if active, remove if finished
 func (s *Server) handleDeleteDownload(w http.ResponseWriter, r *http.Request) {
 	u := userFrom(r)
 	id, _ := strconv.ParseInt(r.PathValue("id"), 10, 64)
@@ -375,13 +496,17 @@ func (s *Server) handleDeleteDownload(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 403, "not your download")
 		return
 	}
-	if d.Status == "queued" || d.Status == "running" {
+	if d.Status == "queued" || d.Status == "running" || d.Status == "pause_requested" || d.Status == "paused" {
 		dlMu.Lock()
 		if cancel, ok := dlCancels[id]; ok {
 			cancel()
 		}
 		dlMu.Unlock()
 		s.store.MarkDownloadCancelled(id)
+		// discard any partial blob (paused downloads keep one on disk)
+		if d.StoragePath != "" {
+			os.Remove(filepath.Join(s.store.StorageDir(), d.StoragePath))
+		}
 	} else {
 		s.store.DeleteDownload(id)
 	}

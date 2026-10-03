@@ -32,6 +32,9 @@ func main() {
 	}
 
 	s := &Server{store: store}
+	// requeue downloads interrupted by a restart; partial files resume
+	s.store.ResetStuckDownloads()
+	s.kickDownloads()
 
 	static, err := fs.Sub(staticFiles, "static")
 	if err != nil {
@@ -76,6 +79,8 @@ func main() {
 	mux.HandleFunc("GET /api/links", s.requireAuth(s.handleMyLinks))
 	mux.HandleFunc("POST /api/downloads", s.requireAuth(s.handleCreateDownload))
 	mux.HandleFunc("GET /api/downloads", s.requireAuth(s.handleListDownloads))
+	mux.HandleFunc("POST /api/downloads/{id}/pause", s.requireAuth(s.handlePauseDownload))
+	mux.HandleFunc("POST /api/downloads/{id}/resume", s.requireAuth(s.handleResumeDownload))
 	mux.HandleFunc("DELETE /api/downloads/{id}", s.requireAuth(s.handleDeleteDownload))
 	mux.HandleFunc("PATCH /api/links/{id}", s.requireAuth(s.handleUpdateLink))
 	mux.HandleFunc("DELETE /api/links/{id}", s.requireAuth(s.handleDeleteLink))

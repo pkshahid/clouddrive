@@ -336,6 +336,8 @@ func (s *Store) migrate() error {
 		updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 	);
 	CREATE INDEX IF NOT EXISTS idx_downloads_owner ON downloads(owner_id);
+	ALTER TABLE downloads ADD COLUMN IF NOT EXISTS storage_path TEXT NOT NULL DEFAULT '';
+	ALTER TABLE downloads ADD COLUMN IF NOT EXISTS mime_type TEXT NOT NULL DEFAULT '';
 	`
 	_, err := s.db.Exec(schema)
 	return err
