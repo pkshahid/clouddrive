@@ -294,7 +294,7 @@ $('#btn-account').onclick = e => {
 const TITLES = {
   drive: 'My Drive', shared: 'Shared with me', spaces: 'Shared Spaces', gallery: 'Gallery',
   links: 'My Links', downloads: 'Downloads', 'admin-overview': 'Overview', 'admin-users': 'Users',
-  'admin-storage': 'Storage',
+  'admin-storage': 'Storage', 'admin-host': 'Host files',
 };
 function navigate(section, folderId = null) {
   applyNav({ s: section, f: folderId, b: null, n: section });
@@ -323,6 +323,7 @@ function applyNav(h) {
   else if (sec === 'admin-overview') renderAdminOverview();
   else if (sec === 'admin-users') renderAdminUsers();
   else if (sec === 'admin-storage') renderAdminStorage();
+  else if (sec === 'admin-host') renderHost();
   if (sec !== 'drive') renderBreadcrumb();
 }
 
@@ -1548,6 +1549,92 @@ async function renderAdminStorage() {
     if (sv) sv.onclick = () => { const p = $('#st-path', c).value.trim(); if (p) save(p); };
     const rs = $('#st-reset', c);
     if (rs) rs.onclick = () => save(info.default_path);
+  } catch (err) {
+    c.innerHTML = `<div class="empty-state"><h3>${esc(err.message)}</h3></div>`;
+  }
+}
+
+/* ---------------- host files (admin) ---------------- */
+function hostEntryUrls(p) {
+  const q = '?path=' + encodeURIComponent(p);
+  return { raw: '/api/admin/host/raw' + q, dl: '/api/admin/host/download' + q };
+}
+function hostPreview(h, p) {
+  const u = hostEntryUrls(p);
+  const f = {
+    name: h.name, mime_type: h.mime_type || '', size: h.size,
+    publicSrc: u.raw, publicDl: u.dl, publicStream: u.raw,
+  };
+  openLightbox([f], 0);
+}
+async function renderHost() {
+  const c = $('#content');
+  const path = state.hostPath ?? '/';
+  c.innerHTML = '<div class="empty-state">Loading…</div>';
+  try {
+    const d = await api('/api/admin/host?path=' + encodeURIComponent(path));
+    state.hostPath = d.path;
+    const segs = d.path.split('/').filter(Boolean);
+    let crumbs = `<span class="crumb" data-p="/">${esc(d.root)}</span>`;
+    segs.forEach((s, i) => {
+      const p = '/' + segs.slice(0, i + 1).join('/');
+      crumbs += `<span class="sep">›</span><span class="crumb${i === segs.length - 1 ? ' current' : ''}" data-p="${esc(p)}">${esc(s)}</span>`;
+    });
+    const disks = ((await api('/api/admin/disks')).items || [])
+      .filter(x => x.path !== d.root && x.path.startsWith(d.root + '/'));
+    const rows = d.items.map(h => {
+      const p = (d.path === '/' ? '' : d.path) + '/' + h.name;
+      const f = { name: h.name, is_folder: h.dir, mime_type: h.mime_type || '' };
+      const viewable = !h.dir && cdFileKind({ name: h.name, mime_type: h.mime_type || '' }) !== '';
+      return `<div class="file-row${h.dir ? ' hdir' : ''}" data-p="${esc(p)}" data-dir="${h.dir ? 1 : 0}"
+          data-view="${viewable ? 1 : 0}" style="grid-template-columns:34px 1fr 110px 150px 90px">
+        <span class="ficon">${fileIcon(f)}</span>
+        <span class="fname">${esc(h.name)}${h.mount ? ' <span class="pill viewer">mount</span>' : ''}</span>
+        <span class="fcell">${h.dir ? '—' : fmtSize(h.size)}</span>
+        <span class="fcell">${new Date(h.modified * 1000).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })}</span>
+        <span style="display:flex;gap:2px">
+          ${viewable ? `<button class="icon-btn h-view" title="Preview">${ICONS.eye}</button>` : ''}
+          ${h.dir ? '' : `<button class="icon-btn h-dl" title="Download">${ICONS.download}</button>`}
+        </span>
+      </div>`;
+    }).join('');
+    c.innerHTML = `
+      <div class="section-title" style="display:flex;align-items:center;gap:8px">
+        <span class="breadcrumbs" style="flex:1">${crumbs}</span>
+        <button class="icon-btn" id="h-up" title="Up" ${d.path === '/' ? 'disabled' : ''}>${ICONS.chevL}</button>
+      </div>
+      ${disks.length ? `<div class="host-drives">${disks.map(x => {
+        const rel = x.path.slice(d.root.length) || '/';
+        return `<button class="btn host-drive" data-p="${esc(rel)}" title="${esc(x.source)} · ${esc(x.fs_type)}">
+          <svg viewBox="0 0 24 24" style="width:16px;height:16px;vertical-align:-3px"><path fill="currentColor" d="M6 2h12l4 6v12a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V8l4-6zm.9 2L4.6 8h14.8l-2.3-4H6.9zM12 11a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7z"/></svg>
+          ${esc(rel)} <span class="slabel">${fmtSize(x.free)} free</span></button>`;
+      }).join('')}</div>` : ''}
+      <div class="file-table">
+        <div class="file-row head" style="grid-template-columns:34px 1fr 110px 150px 90px">
+          <span></span><span>Name</span><span>Size</span><span>Modified</span><span></span></div>
+        ${rows || `<div class="empty-state" style="padding:40px 20px"><h3>Empty directory</h3></div>`}
+      </div>
+      <p class="slabel" style="margin-top:10px">Read-only browse of the host filesystem mounted at ${esc(d.root)}</p>`;
+    $$('.crumb', c).forEach(el => el.onclick = () => { state.hostPath = el.dataset.p; renderHost(); });
+    $$('.host-drive', c).forEach(b => b.onclick = () => { state.hostPath = b.dataset.p; renderHost(); });
+    $('#h-up', c).onclick = () => { state.hostPath = d.parent; renderHost(); };
+    $$('.file-row[data-p]', c).forEach(row => {
+      const p = row.dataset.p;
+      const h = d.items.find(x => (d.path === '/' ? '' : d.path) + '/' + x.name === p);
+      if (row.dataset.dir === '1') {
+        row.style.cursor = 'pointer';
+        row.onclick = () => { state.hostPath = p; renderHost(); };
+      } else {
+        row.onclick = e => {
+          if (e.target.closest('button')) return;
+          if (row.dataset.view === '1') hostPreview(h, p);
+          else location.href = hostEntryUrls(p).dl;
+        };
+        const v = $('.h-view', row), dn = $('.h-dl', row);
+        if (v) v.onclick = e => { e.stopPropagation(); hostPreview(h, p); };
+        if (dn) dn.onclick = e => { e.stopPropagation(); location.href = hostEntryUrls(p).dl; };
+      }
+    });
   } catch (err) {
     c.innerHTML = `<div class="empty-state"><h3>${esc(err.message)}</h3></div>`;
   }

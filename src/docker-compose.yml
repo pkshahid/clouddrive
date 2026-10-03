@@ -15,6 +15,14 @@ services:
       - clouddrive-data:/data                       # file blobs, .dbpass, postgres.log
       - clouddrive-pg:/var/lib/postgresql/data      # postgres cluster
       # - /mnt/mydisk:/mnt/mydisk                   # optional: expose a host disk for Admin → Storage
+      # Host filesystem for Admin → Host files: read-only, rslave so drives
+      # mounted/unmounted on the host appear under /host automatically.
+      - type: bind
+        source: /
+        target: /host
+        read_only: true
+        bind:
+          propagation: rslave
 
 volumes:
   clouddrive-data:

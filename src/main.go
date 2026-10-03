@@ -101,6 +101,9 @@ func main() {
 	mux.HandleFunc("GET /api/admin/storage", s.requireAdmin(s.handleStorageInfo))
 	mux.HandleFunc("PUT /api/admin/storage", s.requireAdmin(s.handleSetStorage))
 	mux.HandleFunc("GET /api/admin/disks", s.requireAdmin(s.handleListDisks))
+	mux.HandleFunc("GET /api/admin/host", s.requireAdmin(s.handleHostList))
+	mux.HandleFunc("GET /api/admin/host/raw", s.requireAdmin(s.handleHostRaw))
+	mux.HandleFunc("GET /api/admin/host/download", s.requireAdmin(s.handleHostDownload))
 
 	// Public share page
 	mux.HandleFunc("GET /s/{token}", func(w http.ResponseWriter, r *http.Request) {
