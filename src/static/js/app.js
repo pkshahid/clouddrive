@@ -946,13 +946,13 @@ function downloadFromUrlDialog() {
   const bd = openModal(`${modalHead('Download from URL')}
     <div class="modal-body">
       <label>File link<input id="du-url" type="url" placeholder="https://example.com/file.zip" autocomplete="off"></label>
-      <label style="margin-top:12px">Save to</label>
-      <div class="share-row" style="cursor:pointer" id="du-dest">
+      <label style="margin-bottom:6px">Save to</label>
+      <div class="field-row" id="du-dest">
         <span class="ficon">${ICONS.folder}</span>
-        <span class="sname" style="flex:1" id="du-dest-name"></span>
-        <span style="color:var(--accent-dark);font-size:13px">Change</span>
+        <span class="sname" style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" id="du-dest-name"></span>
+        <span style="color:var(--accent-dark);font-size:13px;flex:none">Change</span>
       </div>
-      <p style="color:var(--muted);font-size:12.5px;margin:8px 0 0">The file will be fetched in the background into the selected folder.</p>
+      <p style="color:var(--muted);font-size:12.5px;margin:10px 0 0">The file will be fetched in the background into the selected folder.</p>
     </div>
     <div class="modal-foot">
       <button class="btn modal-x">Cancel</button>
