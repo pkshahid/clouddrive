@@ -14,6 +14,7 @@ const state = {
   items: [],
   selected: null,
   browseUser: null,      // admin: browsing another user's files
+  clipboard: null,       // {item, mode:'cut'|'copy'}
 };
 
 /* ---------------- helpers ---------------- */
@@ -75,6 +76,8 @@ const ICONS = {
   info: `<svg viewBox="0 0 24 24"><path fill="currentColor" d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm1 15h-2v-6h2v6zm0-8h-2V7h2v2z"/></svg>`,
   eye: `<svg viewBox="0 0 24 24"><path fill="currentColor" d="M12 4.5C7 4.5 2.7 7.6 1 12c1.7 4.4 6 7.5 11 7.5s9.3-3.1 11-7.5c-1.7-4.4-6-7.5-11-7.5zm0 12.5a5 5 0 1 1 0-10 5 5 0 0 1 0 10zm0-8a3 3 0 1 0 0 6 3 3 0 0 0 0-6z"/></svg>`,
   copy: `<svg viewBox="0 0 24 24"><path fill="currentColor" d="M16 1H4a2 2 0 0 0-2 2v14h2V3h12V1zm3 4H8a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2zm0 16H8V7h11v14z"/></svg>`,
+  cut: `<svg viewBox="0 0 24 24"><path fill="currentColor" d="M9.64 7.64c.23-.5.36-1.05.36-1.64 0-2.21-1.79-4-4-4S2 3.79 2 6s1.79 4 4 4c.59 0 1.14-.13 1.64-.36L10 12l-2.36 2.36C7.14 14.13 6.59 14 6 14c-2.21 0-4 1.79-4 4s1.79 4 4 4 4-1.79 4-4c0-.59-.13-1.14-.36-1.64L12 14l7 7h3v-1L9.64 7.64zM6 8c-1.1 0-2-.89-2-2s.9-2 2-2 2 .89 2 2-.9 2-2 2zm0 12c-1.1 0-2-.89-2-2s.9-2 2-2 2 .89 2 2-.9 2-2 2zm6-7.5c-.28 0-.5-.22-.5-.5s.22-.5.5-.5.5.22.5.5-.22.5-.5.5zM19 3l-6 6 2 2 7-7V3z"/></svg>`,
+  paste: `<svg viewBox="0 0 24 24"><path fill="currentColor" d="M19 2h-4.18C14.4.84 13.3 0 12 0c-1.3 0-2.4.84-2.82 2H5a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V4a2 2 0 0 0-2-2zm-7 0c.55 0 1 .45 1 1s-.45 1-1 1-1-.45-1-1 .45-1 1-1zm7 18H5V4h2v3h10V4h2v16z"/></svg>`,
   users: `<svg viewBox="0 0 24 24"><path fill="currentColor" d="M16 11c1.66 0 3-1.34 3-3s-1.34-3-3-3-3 1.34-3 3 1.34 3 3 3zm-8 0c1.66 0 3-1.34 3-3S9.66 5 8 5 5 6.34 5 8s1.34 3 3 3zm0 2c-2.33 0-7 1.17-7 3.5V19h14v-2.5C15 14.17 10.33 13 8 13zm8 0c-.29 0-.62.02-.97.05 1.16.84 1.97 1.97 1.97 3.45V19h6v-2.5c0-2.33-4.67-3.5-7-3.5z"/></svg>`,
   play: `<svg viewBox="0 0 24 24"><path fill="currentColor" d="M8 5v14l11-7z"/></svg>`,
   x: `<svg viewBox="0 0 24 24"><path fill="currentColor" d="M19 6.41L17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>`,
@@ -393,15 +396,61 @@ function fileCtxMenu(x, y, f) {
     entries.push({ label: 'Download', icon: ICONS.download, fn: () => downloadFile(f) });
   }
   entries.push('-');
+  if (canWrite) entries.push({ label: 'Cut', icon: ICONS.cut, fn: () => setClip(f, 'cut') });
+  entries.push({ label: 'Copy', icon: ICONS.copy, fn: () => setClip(f, 'copy') });
+  if (f.is_folder && state.clipboard) {
+    entries.push({ label: 'Paste into', icon: ICONS.paste, fn: () => pasteInto(f.id) });
+  }
   if (isOwner) entries.push({ label: 'Share', icon: ICONS.share, fn: () => shareDialog(f) });
+  entries.push('-');
   if (canWrite) {
     entries.push({ label: 'Rename', icon: ICONS.rename, fn: () => renameDialog(f) });
     if (isOwner) entries.push({ label: 'Move to…', icon: ICONS.move, fn: () => moveDialog(f) });
+  }
+  entries.push({ label: 'Copy to…', icon: ICONS.copy, fn: () => copyToDialog(f) });
+  if (canWrite) entries.push({ label: 'Compress to .zip', icon: ICONS.zip, fn: () => compressItem(f) });
+  if (canWrite) {
     entries.push('-');
     entries.push({ label: 'Delete', icon: ICONS.trash, danger: true, fn: () => deleteItem(f) });
   }
-  entries.push({ label: 'Details', icon: ICONS.info, fn: () => infoDialog(f) });
+  entries.push('-');
+  entries.push({ label: 'Properties', icon: ICONS.info, fn: () => propertiesDialog(f) });
   ctxMenu(x, y, entries);
+}
+
+/* ---------------- clipboard (cut / copy / paste) ---------------- */
+function setClip(f, mode) {
+  state.clipboard = { item: f, mode };
+  updatePasteBtn();
+  toast(`${mode === 'cut' ? 'Cut' : 'Copied'} "${f.name}"${mode === 'cut' ? '' : ' — paste anywhere'}`);
+}
+function updatePasteBtn() {
+  const b = $('#btn-paste');
+  if (!b) return;
+  b.hidden = !state.clipboard;
+  if (state.clipboard) {
+    b.innerHTML = `${ICONS.paste} Paste${state.clipboard.mode === 'cut' ? ' (move)' : ''}`;
+  }
+}
+async function pasteInto(destId) {
+  const clip = state.clipboard;
+  if (!clip) return;
+  const dest = destId === undefined ? state.folderId : destId;
+  try {
+    if (clip.mode === 'cut') {
+      await api(`/api/files/${clip.item.id}`, { method: 'PATCH', body: JSON.stringify({ move: true, parent_id: dest }) });
+      state.clipboard = null;
+      toast('Moved');
+    } else {
+      await api(`/api/files/${clip.item.id}/copy`, {
+        method: 'POST',
+        body: JSON.stringify({ parent_id: dest, owner_id: dest == null && state.browseUser ? state.browseUser.id : null }),
+      });
+      toast('Pasted');
+    }
+    updatePasteBtn();
+    loadFolder(state.folderId);
+  } catch (err) { toast(err.message, true); }
 }
 
 async function downloadFile(f) {
@@ -427,17 +476,43 @@ function deleteItem(f, after) {
   });
 }
 
-function infoDialog(f) {
-  openModal(`${modalHead('Details')}
+async function compressItem(f) {
+  try {
+    const d = await api(`/api/files/${f.id}/zip`, { method: 'POST' });
+    toast(`Created ${d.file.name}`);
+    loadFolder(state.folderId);
+  } catch (err) { toast(err.message, true); }
+}
+
+async function propertiesDialog(f) {
+  let d;
+  try {
+    d = await api(`/api/files/${f.id}/info`);
+  } catch (err) { toast(err.message, true); return; }
+  const p = d.file;
+  const type = p.is_folder ? (d.is_space ? 'Shared space (folder open to everyone)' : 'Folder') : (p.mime_type || 'file');
+  const size = p.is_folder
+    ? `${d.folder_files} file${d.folder_files === 1 ? '' : 's'}, ${d.folder_folders} folder${d.folder_folders === 1 ? '' : 's'} · ${fmtSize(d.folder_bytes)}`
+    : `${fmtSize(p.size)}${p.size ? ` (${p.size.toLocaleString()} bytes)` : ''}`;
+  const sharing = [];
+  if (d.is_space) sharing.push('open to everyone');
+  if (p.shared_count) sharing.push(`${p.shared_count} share${p.shared_count > 1 ? 's' : ''}`);
+  if (p.link_count) sharing.push(`${p.link_count} link${p.link_count > 1 ? 's' : ''}`);
+  openModal(`${modalHead('Properties')}
     <div class="modal-body">
+      <div style="display:flex;align-items:center;gap:12px;margin-bottom:16px">
+        <span class="ficon">${fileIcon(p)}</span>
+        <div style="min-width:0"><div style="font-weight:600;word-break:break-all">${esc(p.name)}</div>
+          <div style="color:var(--muted);font-size:12.5px">${esc(type)}</div></div>
+      </div>
       <div style="display:grid;grid-template-columns:110px 1fr;gap:8px 14px;font-size:13.5px">
-        <span style="color:var(--muted)">Name</span><span>${esc(f.name)}</span>
-        <span style="color:var(--muted)">Type</span><span>${f.is_folder ? 'Folder' : esc(f.mime_type || 'file')}</span>
-        ${f.is_folder ? '' : `<span style="color:var(--muted)">Size</span><span>${fmtSize(f.size)}</span>`}
-        <span style="color:var(--muted)">Owner</span><span>${esc(f.owner_name || state.user.username)}</span>
-        <span style="color:var(--muted)">Access</span><span style="text-transform:capitalize">${esc(f.permission || 'owner')}</span>
-        <span style="color:var(--muted)">Created</span><span>${fmtDate(f.created_at)}</span>
-        <span style="color:var(--muted)">Modified</span><span>${fmtDate(f.updated_at)}</span>
+        <span style="color:var(--muted)">Location</span><span style="word-break:break-all">${esc(d.path)}</span>
+        <span style="color:var(--muted)">Size</span><span>${esc(size)}</span>
+        <span style="color:var(--muted)">Owner</span><span>@${esc(p.owner_name || state.user.username)}</span>
+        <span style="color:var(--muted)">Your access</span><span style="text-transform:capitalize">${esc(p.permission || 'owner')}</span>
+        ${sharing.length ? `<span style="color:var(--muted)">Sharing</span><span>${esc(sharing.join(' · '))}</span>` : ''}
+        <span style="color:var(--muted)">Created</span><span>${fmtDate(p.created_at)}</span>
+        <span style="color:var(--muted)">Modified</span><span>${fmtDate(p.updated_at)}</span>
       </div>
     </div>`);
 }
@@ -483,6 +558,20 @@ document.addEventListener('keydown', e => {
   if (e.key === 'Escape') closeLb();
   if (e.key === 'ArrowLeft') { lbIndex = (lbIndex - 1 + lbItems.length) % lbItems.length; renderLb(); }
   if (e.key === 'ArrowRight') { lbIndex = (lbIndex + 1) % lbItems.length; renderLb(); }
+});
+
+// file-manager shortcuts: Ctrl/Cmd+C/X/V, F2, Delete
+document.addEventListener('keydown', e => {
+  if (lbItems || state.section !== 'drive' || !state.user) return;
+  if ($('.modal-backdrop') || ctxEl) return;
+  if (e.target.closest('input, textarea, select, [contenteditable]')) return;
+  const f = state.selected;
+  const mod = e.ctrlKey || e.metaKey;
+  if (mod && e.key === 'c' && f) { e.preventDefault(); setClip(f, 'copy'); }
+  else if (mod && e.key === 'x' && f) { e.preventDefault(); setClip(f, 'cut'); }
+  else if (mod && e.key === 'v' && state.clipboard) { e.preventDefault(); pasteInto(); }
+  else if (e.key === 'F2' && f) { e.preventDefault(); renameDialog(f); }
+  else if (e.key === 'Delete' && f) { e.preventDefault(); deleteItem(f); }
 });
 
 function previewFile(f) {
@@ -621,45 +710,61 @@ async function shareDialog(f) {
   refreshLinks();
 }
 
-/* ---------------- move dialog ---------------- */
-async function moveDialog(f) {
+/* ---------------- move / copy-to dialog ---------------- */
+function folderPickerDialog(title, btnLabel, excludeId, onPick) {
   let cur = null; // folder id being browsed
-  const bd = openModal(`${modalHead('Move "' + f.name + '"')}
+  const bd = openModal(`${modalHead(title)}
     <div class="modal-body">
-      <div class="breadcrumbs" id="mv-crumbs" style="margin-bottom:12px"></div>
-      <div id="mv-list" style="max-height:300px;overflow-y:auto"></div>
+      <div class="breadcrumbs" id="fp-crumbs" style="margin-bottom:12px"></div>
+      <div id="fp-list" style="max-height:300px;overflow-y:auto"></div>
     </div>
     <div class="modal-foot">
       <button class="btn modal-x">Cancel</button>
-      <button class="btn btn-primary" id="mv-ok">Move here</button>
+      <button class="btn btn-primary" id="fp-ok">${esc(btnLabel)}</button>
     </div>`, { width: 440 });
 
   async function browse(folderId) {
     cur = folderId;
     const d = await api(filesBase() + (folderId ? `?parent=${folderId}` : ''));
-    const folders = (d.items || []).filter(x => x.is_folder && x.id !== f.id);
-    const crumbs = $('#mv-crumbs', bd);
+    const folders = (d.items || []).filter(x => x.is_folder && x.id !== excludeId);
+    const crumbs = $('#fp-crumbs', bd);
     const mvRoot = state.browseUser ? `@${state.browseUser.username}'s Drive` : 'My Drive';
     crumbs.innerHTML = `<span class="crumb ${!d.breadcrumb?.length ? 'current' : ''}" data-id="">${esc(mvRoot)}</span>` +
       (d.breadcrumb || []).map((b, i) =>
         `<span class="sep">›</span><span class="crumb ${i === d.breadcrumb.length - 1 ? 'current' : ''}" data-id="${b.id}">${esc(b.name)}</span>`).join('');
     $$('.crumb', crumbs).forEach(el => el.onclick = () => browse(el.dataset.id ? +el.dataset.id : null));
-    const list = $('#mv-list', bd);
+    const list = $('#fp-list', bd);
     list.innerHTML = folders.length
       ? folders.map(x => `<div class="share-row" style="cursor:pointer" data-id="${x.id}">
           <span class="ficon">${ICONS.folder}</span><span class="sname" style="flex:1">${esc(x.name)}</span>${ICONS.chevR}</div>`).join('')
       : '<p style="color:var(--muted);font-size:13px;padding:8px 0">No subfolders here.</p>';
     $$('.share-row[data-id]', list).forEach(row => row.onclick = () => browse(+row.dataset.id));
   }
-  $('#mv-ok', bd).onclick = async () => {
+  $('#fp-ok', bd).onclick = async () => {
     try {
-      await api(`/api/files/${f.id}`, { method: 'PATCH', body: JSON.stringify({ move: true, parent_id: cur }) });
-      toast('Moved');
+      await onPick(cur);
       bd.close();
       loadFolder(state.folderId);
     } catch (err) { toast(err.message, true); }
   };
   browse(null);
+}
+
+function moveDialog(f) {
+  folderPickerDialog(`Move "${f.name}"`, 'Move here', f.id, async dest => {
+    await api(`/api/files/${f.id}`, { method: 'PATCH', body: JSON.stringify({ move: true, parent_id: dest }) });
+    toast('Moved');
+  });
+}
+
+function copyToDialog(f) {
+  folderPickerDialog(`Copy "${f.name}" to…`, 'Copy here', f.id, async dest => {
+    await api(`/api/files/${f.id}/copy`, {
+      method: 'POST',
+      body: JSON.stringify({ parent_id: dest, owner_id: dest == null && state.browseUser ? state.browseUser.id : null }),
+    });
+    toast('Copied');
+  });
 }
 
 /* ---------------- upload ---------------- */
@@ -696,6 +801,7 @@ function uploadFiles(fileList) {
 $('#btn-upload').onclick = () => $('#file-input').click();
 $('#file-input').onchange = e => { uploadFiles(e.target.files); e.target.value = ''; };
 $('#btn-folder').onclick = () => newFolderDialog();
+$('#btn-paste').onclick = () => pasteInto();
 
 function newFolderDialog() {
   promptModal('New folder', 'Folder name', '', async v => {

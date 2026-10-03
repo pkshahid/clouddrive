@@ -419,6 +419,120 @@ func (s *Server) handleDeleteFile(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]bool{"ok": true})
 }
 
+// POST /api/files/{id}/copy {parent_id?, owner_id?} — deep-copy into a destination
+func (s *Server) handleCopyFile(w http.ResponseWriter, r *http.Request) {
+	u := userFrom(r)
+	id, _ := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if _, err := s.store.GetFile(id); err != nil {
+		writeErr(w, 404, "not found")
+		return
+	}
+	perm, _ := s.store.AccessFor(id, u)
+	if perm == "" {
+		writeErr(w, 403, "no access")
+		return
+	}
+	var in struct {
+		ParentID *int64 `json:"parent_id"`
+		OwnerID  *int64 `json:"owner_id"`
+	}
+	json.NewDecoder(r.Body).Decode(&in)
+	ownerID := u.ID
+	var destParent *int64
+	if in.ParentID != nil {
+		parent, err := s.store.GetFile(*in.ParentID)
+		if err != nil || !parent.IsFolder {
+			writeErr(w, 404, "destination folder not found")
+			return
+		}
+		pperm, _ := s.store.AccessFor(parent.ID, u)
+		if pperm != "owner" && pperm != "editor" {
+			writeErr(w, 403, "no write access to destination")
+			return
+		}
+		destParent = in.ParentID
+		ownerID = parent.OwnerID
+	} else if in.OwnerID != nil && u.Role == "admin" {
+		if _, err := s.store.GetUser(*in.OwnerID); err != nil {
+			writeErr(w, 404, "owner not found")
+			return
+		}
+		ownerID = *in.OwnerID
+	}
+	nf, err := s.store.CopyFile(id, destParent, ownerID)
+	if err != nil {
+		writeErr(w, 500, "copy failed")
+		return
+	}
+	writeJSON(w, 200, fileJSON(s.store, nf, "owner"))
+}
+
+// POST /api/files/{id}/zip — compress the file/folder into a .zip beside it
+func (s *Server) handleZipFile(w http.ResponseWriter, r *http.Request) {
+	u := userFrom(r)
+	id, _ := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	f, err := s.store.GetFile(id)
+	if err != nil {
+		writeErr(w, 404, "not found")
+		return
+	}
+	// need write access to the place the zip lands: the file's parent (or root
+	// for root items, which means owning them)
+	var ownerID int64
+	if f.ParentID == nil {
+		if f.OwnerID != u.ID && u.Role != "admin" {
+			writeErr(w, 403, "only the owner can compress this item")
+			return
+		}
+		ownerID = f.OwnerID
+	} else {
+		pperm, _ := s.store.AccessFor(*f.ParentID, u)
+		if pperm != "owner" && pperm != "editor" {
+			writeErr(w, 403, "no write access to this folder")
+			return
+		}
+		parent, _ := s.store.GetFile(*f.ParentID)
+		ownerID = parent.OwnerID
+	}
+	nf, err := s.store.ZipFile(id, f.ParentID, ownerID)
+	if err != nil {
+		writeErr(w, 500, "compress failed")
+		return
+	}
+	writeJSON(w, 200, fileJSON(s.store, nf, "owner"))
+}
+
+// GET /api/files/{id}/info — properties: meta + path + recursive folder stats
+func (s *Server) handleFileInfo(w http.ResponseWriter, r *http.Request) {
+	u := userFrom(r)
+	id, _ := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	f, err := s.store.GetFile(id)
+	if err != nil {
+		writeErr(w, 404, "not found")
+		return
+	}
+	perm, _ := s.store.AccessFor(id, u)
+	if perm == "" {
+		writeErr(w, 403, "no access")
+		return
+	}
+	out := fileJSON(s.store, f, perm)
+	crumbs, _ := s.store.Breadcrumb(id)
+	var names []string
+	for _, c := range crumbs {
+		names = append(names, c.Name)
+	}
+	out["path"] = "/" + strings.Join(names, "/")
+	out["is_space"] = s.store.IsSpaceRoot(id)
+	if f.IsFolder {
+		files, folders, bytes, _ := s.store.FolderStats(id)
+		out["folder_files"] = files
+		out["folder_folders"] = folders
+		out["folder_bytes"] = bytes
+	}
+	writeJSON(w, 200, out)
+}
+
 // GET /api/shared
 func (s *Server) handleSharedWithMe(w http.ResponseWriter, r *http.Request) {
 	u := userFrom(r)

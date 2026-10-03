@@ -1,6 +1,7 @@
 package main
 
 import (
+	"archive/zip"
 	"crypto/rand"
 	"database/sql"
 	"encoding/hex"
@@ -673,6 +674,167 @@ func (s *Store) DeleteFile(id int64) error {
 		os.Remove(filepath.Join(s.StorageDir(), p))
 	}
 	return nil
+}
+
+// uniqueChildName returns a sibling-unique name, appending " (n)" if needed.
+func (s *Store) uniqueChildName(ownerID int64, parentID *int64, name string, isFolder bool) string {
+	base, ext := name, ""
+	if !isFolder {
+		if i := strings.LastIndex(name, "."); i > 0 {
+			base, ext = name[:i], name[i:]
+		}
+	}
+	cand := name
+	for n := 2; ; n++ {
+		var c int
+		if parentID == nil {
+			s.db.QueryRow(`SELECT COUNT(*) FROM files WHERE owner_id=$1 AND parent_id IS NULL AND name=$2`, ownerID, cand).Scan(&c)
+		} else {
+			s.db.QueryRow(`SELECT COUNT(*) FROM files WHERE owner_id=$1 AND parent_id=$2 AND name=$3`, ownerID, *parentID, cand).Scan(&c)
+		}
+		if c == 0 {
+			return cand
+		}
+		cand = fmt.Sprintf("%s (%d)%s", base, n, ext)
+	}
+}
+
+// CopyFile deep-copies a file/folder into destParent (nil = owner's root),
+// duplicating blob storage for every descendant. Shares are not copied.
+func (s *Store) CopyFile(srcID int64, destParent *int64, ownerID int64) (*FileItem, error) {
+	src, err := s.GetFile(srcID)
+	if err != nil {
+		return nil, err
+	}
+	var copyRec func(id int64, parent *int64, name string) (*FileItem, error)
+	copyRec = func(id int64, parent *int64, name string) (*FileItem, error) {
+		f, err := s.GetFile(id)
+		if err != nil {
+			return nil, err
+		}
+		var nf *FileItem
+		if f.IsFolder {
+			nf, err = s.CreateFolder(ownerID, parent, name)
+		} else {
+			storage := randToken(16)
+			if err := copyFile(filepath.Join(s.StorageDir(), f.storagePath),
+				filepath.Join(s.StorageDir(), storage)); err != nil {
+				return nil, err
+			}
+			nf, err = s.CreateFile(ownerID, parent, name, f.MimeType, f.Size, storage)
+			if err != nil {
+				os.Remove(filepath.Join(s.StorageDir(), storage))
+				return nil, err
+			}
+		}
+		if err != nil {
+			return nil, err
+		}
+		if f.IsFolder {
+			kids, err := s.ListChildrenAny(f.ID)
+			if err != nil {
+				return nf, err
+			}
+			for _, k := range kids {
+				if _, err := copyRec(k.ID, &nf.ID, k.Name); err != nil {
+					return nf, err
+				}
+			}
+		}
+		return nf, nil
+	}
+	name := s.uniqueChildName(ownerID, destParent, src.Name, src.IsFolder)
+	nf, err := copyRec(srcID, destParent, name)
+	if err != nil && nf != nil && nf.IsFolder {
+		// roll back a partial folder copy
+		s.DeleteFile(nf.ID)
+		return nil, err
+	}
+	return nf, err
+}
+
+// ZipFile creates a .zip archive of the file/folder (descendants included)
+// inside destParent, returns the created archive item.
+func (s *Store) ZipFile(srcID int64, destParent *int64, ownerID int64) (*FileItem, error) {
+	src, err := s.GetFile(srcID)
+	if err != nil {
+		return nil, err
+	}
+	name := s.uniqueChildName(ownerID, destParent, src.Name+".zip", false)
+	storage := randToken(16)
+	dstPath := filepath.Join(s.StorageDir(), storage)
+	zf, err := os.Create(dstPath)
+	if err != nil {
+		return nil, err
+	}
+	zw := zip.NewWriter(zf)
+	var add func(f *FileItem, prefix string) error
+	add = func(f *FileItem, prefix string) error {
+		if f.IsFolder {
+			kids, err := s.ListChildrenAny(f.ID)
+			if err != nil {
+				return err
+			}
+			for _, k := range kids {
+				if err := add(&k, prefix+f.Name+"/"); err != nil {
+					return err
+				}
+			}
+			return nil
+		}
+		w, err := zw.Create(prefix + f.Name)
+		if err != nil {
+			return err
+		}
+		blob, err := os.Open(filepath.Join(s.StorageDir(), f.storagePath))
+		if err != nil {
+			return err
+		}
+		defer blob.Close()
+		_, err = io.Copy(w, blob)
+		return err
+	}
+	addErr := add(src, "")
+	if cerr := zw.Close(); addErr == nil {
+		addErr = cerr
+	}
+	zf.Close()
+	if addErr != nil {
+		os.Remove(dstPath)
+		return nil, addErr
+	}
+	fi, _ := os.Stat(dstPath)
+	var size int64
+	if fi != nil {
+		size = fi.Size()
+	}
+	nf, err := s.CreateFile(ownerID, destParent, name, "application/zip", size, storage)
+	if err != nil {
+		os.Remove(dstPath)
+		return nil, err
+	}
+	return nf, nil
+}
+
+// FolderStats returns recursive counts for a folder (excluding the folder itself).
+func (s *Store) FolderStats(id int64) (files, folders, bytes int64, err error) {
+	ids, err := s.descendantIDs(id)
+	if err != nil || len(ids) == 0 {
+		return 0, 0, 0, err
+	}
+	ph := make([]string, len(ids))
+	args := make([]any, len(ids))
+	for i, v := range ids {
+		ph[i] = fmt.Sprintf("$%d", i+1)
+		args[i] = v
+	}
+	in := strings.Join(ph, ",")
+	err = s.db.QueryRow(`SELECT
+		COUNT(*) FILTER (WHERE is_folder=false),
+		COUNT(*) FILTER (WHERE is_folder=true),
+		COALESCE(SUM(size) FILTER (WHERE is_folder=false),0)
+		FROM files WHERE id IN (`+in+`)`, args...).Scan(&files, &folders, &bytes)
+	return files, folders, bytes, err
 }
 
 // Breadcrumb returns ancestor chain root->...->file
