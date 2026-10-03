@@ -871,7 +871,6 @@ function folderPickerDialog(title, btnLabel, excludeId, onPick) {
     try {
       await onPick(cur);
       bd.close();
-      loadFolder(state.folderId);
     } catch (err) { toast(err.message, true); }
   };
   browse(null);
@@ -881,6 +880,7 @@ function moveDialog(f) {
   folderPickerDialog(`Move "${f.name}"`, 'Move here', f.id, async dest => {
     await api(`/api/files/${f.id}`, { method: 'PATCH', body: JSON.stringify({ move: true, parent_id: dest }) });
     toast('Moved');
+    loadFolder(state.folderId);
   });
 }
 
@@ -891,6 +891,7 @@ function copyToDialog(f) {
       body: JSON.stringify({ parent_id: dest, owner_id: dest == null && state.browseUser ? state.browseUser.id : null }),
     });
     toast('Copied');
+    loadFolder(state.folderId);
   });
 }
 
@@ -940,25 +941,44 @@ function newFolderDialog() {
 
 /* ---------------- remote downloads ---------------- */
 function downloadFromUrlDialog() {
-  const parentId = state.section === 'drive' ? state.folderId : null;
-  const where = state.browseUser ? `@${esc(state.browseUser.username)}'s Drive`
-    : parentId && state.breadcrumb.length ? esc(state.breadcrumb[state.breadcrumb.length - 1].name) : 'My Drive';
+  let destId = state.section === 'drive' ? state.folderId : null;
+  const rootName = state.browseUser ? `@${state.browseUser.username}'s Drive` : 'My Drive';
   const bd = openModal(`${modalHead('Download from URL')}
     <div class="modal-body">
       <label>File link<input id="du-url" type="url" placeholder="https://example.com/file.zip" autocomplete="off"></label>
-      <p style="color:var(--muted);font-size:12.5px;margin:8px 0 0">The file will be fetched in the background and saved to <b>${where}</b>.</p>
+      <label style="margin-top:12px">Save to</label>
+      <div class="share-row" style="cursor:pointer" id="du-dest">
+        <span class="ficon">${ICONS.folder}</span>
+        <span class="sname" style="flex:1" id="du-dest-name"></span>
+        <span style="color:var(--accent-dark);font-size:13px">Change</span>
+      </div>
+      <p style="color:var(--muted);font-size:12.5px;margin:8px 0 0">The file will be fetched in the background into the selected folder.</p>
     </div>
     <div class="modal-foot">
       <button class="btn modal-x">Cancel</button>
       <button class="btn btn-primary" id="du-go">Download</button>
     </div>`);
+  const nameEl = $('#du-dest-name', bd);
+  const paintDest = async () => {
+    if (destId == null) { nameEl.textContent = rootName; return; }
+    try {
+      const info = await api(`/api/files/${destId}/info`);
+      nameEl.textContent = info.path || 'Selected folder';
+    } catch { nameEl.textContent = 'Selected folder'; }
+  };
+  paintDest();
+  $('#du-dest', bd).onclick = () =>
+    folderPickerDialog('Choose download folder', 'Select', null, async sel => {
+      destId = sel;
+      await paintDest();
+    });
   const inp = $('#du-url', bd);
   inp.focus();
   const go = async () => {
     const u = inp.value.trim();
     if (!u) return;
     try {
-      await api('/api/downloads', { method: 'POST', body: JSON.stringify({ url: u, parent_id: parentId }) });
+      await api('/api/downloads', { method: 'POST', body: JSON.stringify({ url: u, parent_id: destId }) });
       bd.close();
       navigate('downloads');
     } catch (err) { toast(err.message, true); }
