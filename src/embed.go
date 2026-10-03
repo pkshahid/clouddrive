@@ -39,6 +39,13 @@ func (s *Server) handleEmbed(w http.ResponseWriter, r *http.Request) {
 		embedErr(w, 404, "This video link is invalid or has expired")
 		return
 	}
+	// embedding is a developer-role feature — kill embeds when the link
+	// owner loses the role
+	if owner, err := s.store.GetUser(l.OwnerID); err != nil ||
+		(owner.Role != "developer" && owner.Role != "admin") {
+		embedErr(w, 403, "Embedding is not enabled for this account")
+		return
+	}
 	f, err := s.store.GetFile(l.FileID)
 	if err != nil {
 		embedErr(w, 404, "File not found")

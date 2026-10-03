@@ -588,7 +588,7 @@ func (s *Store) CreateUser(username, password, displayName, role, status string)
 	if displayName == "" {
 		displayName = username
 	}
-	if role != "admin" {
+	if role != "admin" && role != "developer" {
 		role = "user"
 	}
 	if status != "pending" {
@@ -681,7 +681,7 @@ func (s *Store) UpdateUser(id int64, role, password, displayName string) error {
 			return err
 		}
 	}
-	if role == "admin" || role == "user" {
+	if role == "admin" || role == "user" || role == "developer" {
 		if _, err := s.db.Exec(`UPDATE users SET role=$1 WHERE id=$2`, role, id); err != nil {
 			return err
 		}

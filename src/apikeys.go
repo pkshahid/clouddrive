@@ -81,6 +81,10 @@ func (s *Server) requireAPI(need string, next http.HandlerFunc) http.HandlerFunc
 			writeErr(w, 403, "account is not active")
 			return
 		}
+		if u.Role != "developer" && u.Role != "admin" {
+			writeErr(w, 403, "api keys require the developer role")
+			return
+		}
 		next(w, r.WithContext(withUser(r, u)))
 	}
 }

@@ -49,6 +49,19 @@ func (s *Server) requireAuth(next http.HandlerFunc) http.HandlerFunc {
 	}
 }
 
+// requireDeveloper gates developer-only features (CDN, API keys/integrations,
+// video embeds). Admins pass too — they're the superuser.
+func (s *Server) requireDeveloper(next http.HandlerFunc) http.HandlerFunc {
+	return s.requireAuth(func(w http.ResponseWriter, r *http.Request) {
+		u := userFrom(r)
+		if u.Role != "developer" && u.Role != "admin" {
+			writeErr(w, http.StatusForbidden, "developer role required")
+			return
+		}
+		next(w, r)
+	})
+}
+
 func (s *Server) requireAdmin(next http.HandlerFunc) http.HandlerFunc {
 	return s.requireAuth(func(w http.ResponseWriter, r *http.Request) {
 		u := userFrom(r)

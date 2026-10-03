@@ -272,12 +272,19 @@ $('#register-form').addEventListener('submit', async e => {
     errEl.classList.remove('hidden');
   }
 });
+// developer features (CDN, API keys, video embed) — devs + admins only
+function isDevRole() {
+  return state.user && (state.user.role === 'developer' || state.user.role === 'admin');
+}
 function showApp() {
   $('#login-view').classList.add('hidden');
   $('#app').classList.remove('hidden');
   const u = state.user;
   $('#user-avatar').textContent = (u.display_name || u.username)[0];
   $('#admin-nav').classList.toggle('hidden', u.role !== 'admin');
+  const dev = u.role === 'developer' || u.role === 'admin';
+  $('#nav-cdn').classList.toggle('hidden', !dev);
+  $('#nav-keys').classList.toggle('hidden', !dev);
   navigate('drive');
 }
 $('#login-form').addEventListener('submit', async e => {
@@ -344,6 +351,12 @@ function navigate(section, folderId = null) {
 // h = {s: section, f: folderId, b: browseUser|null, n: highlighted nav item}
 function applyNav(h) {
   state.section = h.s || 'drive';
+  // developer-only sections bounce non-devs back to drive
+  if (['cdn', 'keys'].includes(state.section) &&
+      state.user.role !== 'developer' && state.user.role !== 'admin') {
+    state.section = 'drive';
+    h = { ...h, s: 'drive', f: null };
+  }
   state.selected = null;
   state.browseUser = h.b || null;
   closeSidebar();
@@ -561,7 +574,7 @@ function fileCtxMenu(x, y, f) {
     entries.push({ label: 'Paste into', icon: ICONS.paste, fn: () => pasteInto(f.id) });
   }
   if (isOwner) entries.push({ label: 'Share', icon: ICONS.share, fn: () => shareDialog(f) });
-  if (isOwner && !f.is_folder && cdFileKind(f) === 'video') {
+  if (isOwner && isDevRole() && !f.is_folder && cdFileKind(f) === 'video') {
     entries.push({ label: 'Embed video…', icon: ICONS.code, fn: () => embedDialog(f) });
   }
   entries.push('-');
@@ -1770,7 +1783,7 @@ function newUserDialog() {
       <label>Username<input id="nu-user" type="text" autocomplete="off"></label>
       <label>Display name<input id="nu-name" type="text" autocomplete="off"></label>
       <label>Password<input id="nu-pass" type="password" autocomplete="new-password"></label>
-      <label>Role<select id="nu-role"><option value="user">Member</option><option value="admin">Administrator</option></select></label>
+      <label>Role<select id="nu-role"><option value="user">Member</option><option value="developer">Developer</option><option value="admin">Administrator</option></select></label>
       <div class="form-error hidden" id="nu-err"></div>
     </div>
     <div class="modal-foot">
@@ -1803,6 +1816,7 @@ function editUserDialog(u) {
       <label>Display name<input id="eu-name" type="text" value="${esc(u.display_name)}"></label>
       <label>Role<select id="eu-role">
         <option value="user" ${u.role === 'user' ? 'selected' : ''}>Member</option>
+        <option value="developer" ${u.role === 'developer' ? 'selected' : ''}>Developer</option>
         <option value="admin" ${u.role === 'admin' ? 'selected' : ''}>Administrator</option>
       </select></label>
       <div class="form-error hidden" id="eu-err"></div>
