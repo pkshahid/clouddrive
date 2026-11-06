@@ -131,6 +131,13 @@ func (s *Server) handleAPIUpload(w http.ResponseWriter, r *http.Request) {
 		parentID = &pid
 		ownerID = parent.OwnerID
 	}
+	if ex, err := s.store.FindChild(ownerID, parentID, name); err == nil && ex != nil {
+		if ow := r.URL.Query().Get("overwrite"); ow != "1" && ow != "true" {
+			writeConflict(w, ex)
+			return
+		}
+		s.store.DeleteFile(ex.ID) // replace the existing sibling
+	}
 	mimeType := r.Header.Get("Content-Type")
 	if mimeType == "" || mimeType == "application/octet-stream" {
 		if mt := mime.TypeByExtension(strings.ToLower(filepath.Ext(name))); mt != "" {

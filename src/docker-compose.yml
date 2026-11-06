@@ -15,14 +15,18 @@ services:
       - clouddrive-data:/data                       # file blobs, .dbpass, postgres.log
       - clouddrive-pg:/var/lib/postgresql/data      # postgres cluster
       # - /mnt/mydisk:/mnt/mydisk                   # optional: expose a host disk for Admin → Storage
-      # Host filesystem for Admin → Host files: read-only, rslave so drives
-      # mounted/unmounted on the host appear under /host automatically.
+      # Host filesystem for Admin → Host files: read-WRITE (superadmin file
+      # manager — rename/move/copy/delete); rslave so drives mounted or
+      # unmounted on the host appear under /host automatically.
       - type: bind
         source: /
         target: /host
-        read_only: true
         bind:
           propagation: rslave
+      # Telegram local-mode file reads: the bot-api server reports absolute
+      # paths inside its own container; mounting its data volume at the same
+      # path lets the worker read downloads straight off disk.
+      - telegram-bot-api-data:/var/lib/telegram-bot-api:ro
     # External-drive mounting (Admin → Host files): SYS_ADMIN lets the app
     # mount host block devices read-only under /drives; cgroup rules + mknod
     # give it access to USB/SATA/NVMe/MMC disks; /dev/fuse for NTFS drives.
@@ -45,6 +49,30 @@ services:
       - 'b 179:* rwm'    # MMC/SD cards
       - 'b 259:* rwm'    # NVMe
 
+  # Local Bot API server — removes the 20 MB bot download cap (max file size
+  # becomes whatever Telegram itself allows). Opt-in:
+  #   TELEGRAM_API_ID=… TELEGRAM_API_HASH=… docker compose --profile telegram up -d
+  # (credentials from https://my.telegram.org → API development tools)
+  # then set Admin → Telegram → "Bot API server" to http://telegram-bot-api:8081
+  telegram-bot-api:
+    image: aiogram/telegram-bot-api:latest
+    container_name: telegram-bot-api
+    restart: unless-stopped
+    profiles: ["telegram"]
+    environment:
+      TELEGRAM_API_ID: ${TELEGRAM_API_ID:-}
+      TELEGRAM_API_HASH: ${TELEGRAM_API_HASH:-}
+      # --local mode: required — without it the server still enforces the 20 MB
+      # download cap. getFile then returns an absolute path inside this
+      # container and the api server downloads the file itself, so the data
+      # volume is shared read-only with the clouddrive container.
+      TELEGRAM_LOCAL: ${TELEGRAM_LOCAL:-1}
+    ports:
+      - "8081:8081"
+    volumes:
+      - telegram-bot-api-data:/var/lib/telegram-bot-api
+
 volumes:
   clouddrive-data:
   clouddrive-pg:
+  telegram-bot-api-data:

@@ -47,6 +47,7 @@ type FileItem struct {
 	MimeType    string    `json:"mime_type"`
 	Size        int64     `json:"size"`
 	Permission  string    `json:"permission,omitempty"`
+	Protected   bool      `json:"protected,omitempty"`
 	SharedCount int       `json:"shared_count,omitempty"`
 	LinkCount   int       `json:"link_count,omitempty"`
 	ItemCount   int       `json:"item_count,omitempty"`
@@ -63,6 +64,7 @@ type Share struct {
 	GranteeName   string    `json:"grantee_name,omitempty"`
 	GranteeUser   string    `json:"grantee_username,omitempty"`
 	Permission    string    `json:"permission"`
+	Protected     bool      `json:"protected,omitempty"`
 	CreatedAt     time.Time `json:"created_at"`
 	FileName      string    `json:"file_name,omitempty"`
 	FileIsFolder  bool      `json:"file_is_folder,omitempty"`
@@ -503,6 +505,28 @@ func (s *Store) migrate() error {
 		value TEXT NOT NULL
 	);
 	CREATE INDEX IF NOT EXISTS idx_links_file ON links(file_id);
+	-- embed watch analytics: one row per public-link viewer session
+	CREATE TABLE IF NOT EXISTS link_watch (
+		id BIGSERIAL PRIMARY KEY,
+		link_id BIGINT NOT NULL REFERENCES links(id) ON DELETE CASCADE,
+		file_id BIGINT NOT NULL REFERENCES files(id) ON DELETE CASCADE,
+		session TEXT NOT NULL,
+		watched_seconds DOUBLE PRECISION NOT NULL DEFAULT 0,
+		position DOUBLE PRECISION NOT NULL DEFAULT 0,
+		max_position DOUBLE PRECISION NOT NULL DEFAULT 0,
+		duration DOUBLE PRECISION NOT NULL DEFAULT 0,
+		created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+		updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+		UNIQUE(link_id, file_id, session)
+	);
+	-- password-protected shared spaces (wildcard shares only)
+	ALTER TABLE shares ADD COLUMN IF NOT EXISTS password_hash TEXT NOT NULL DEFAULT '';
+	CREATE TABLE IF NOT EXISTS space_unlocks (
+		file_id BIGINT NOT NULL REFERENCES files(id) ON DELETE CASCADE,
+		user_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+		created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+		PRIMARY KEY (file_id, user_id)
+	);
 	-- shared spaces: grantee_id NULL means "shared with everyone"
 	ALTER TABLE shares ALTER COLUMN grantee_id DROP NOT NULL;
 	CREATE UNIQUE INDEX IF NOT EXISTS idx_shares_everyone ON shares(file_id) WHERE grantee_id IS NULL;
@@ -548,6 +572,29 @@ func (s *Store) migrate() error {
 		created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 	);
 	CREATE INDEX IF NOT EXISTS idx_apikeys_owner ON api_keys(owner_id);
+	CREATE TABLE IF NOT EXISTS telegram_files (
+		id BIGSERIAL PRIMARY KEY,
+		update_id BIGINT UNIQUE NOT NULL,
+		message_id BIGINT NOT NULL DEFAULT 0,
+		chat_id BIGINT NOT NULL DEFAULT 0,
+		sender TEXT NOT NULL DEFAULT '',
+		kind TEXT NOT NULL DEFAULT 'document',
+		file_id TEXT NOT NULL,
+		file_unique_id TEXT NOT NULL DEFAULT '',
+		file_name TEXT NOT NULL DEFAULT '',
+		mime_type TEXT NOT NULL DEFAULT '',
+		file_size BIGINT NOT NULL DEFAULT 0,
+		caption TEXT NOT NULL DEFAULT '',
+		status TEXT NOT NULL DEFAULT 'pending',
+		remote_path TEXT NOT NULL DEFAULT '',
+		local_path TEXT NOT NULL DEFAULT '',
+		downloaded_bytes BIGINT NOT NULL DEFAULT 0,
+		error TEXT NOT NULL DEFAULT '',
+		created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+		updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+	);
+	CREATE INDEX IF NOT EXISTS idx_tgfiles_status ON telegram_files(status, id);
+	ALTER TABLE telegram_files ADD COLUMN IF NOT EXISTS drive_file_id BIGINT;
 	`
 	_, err := s.db.Exec(schema)
 	return err
@@ -631,6 +678,11 @@ func (s *Store) GetUserByName(username string) (*User, error) {
 	return u, nil
 }
 
+// dummyBcrypt keeps CheckPassword's timing identical whether or not the
+// username exists — without it a missing user returns before the compare
+// and usernames are enumerable via response latency.
+var dummyBcrypt = []byte("$2a$10$N9qo8uLOickgx2ZMRZoMyeIjZAgcfl7p92ldGxad68LJZdL17lhWy")
+
 func (s *Store) CheckPassword(username, password string) (*User, error) {
 	u := &User{}
 	var hash string
@@ -638,6 +690,7 @@ func (s *Store) CheckPassword(username, password string) (*User, error) {
 		strings.ToLower(username)).
 		Scan(&u.ID, &u.Username, &u.DisplayName, &u.Role, &u.Status, &u.CreatedAt, &hash)
 	if err != nil {
+		bcrypt.CompareHashAndPassword(dummyBcrypt, []byte(password))
 		return nil, errors.New("invalid credentials")
 	}
 	if bcrypt.CompareHashAndPassword([]byte(hash), []byte(password)) != nil {
@@ -964,6 +1017,18 @@ func (s *Store) DeleteFile(id int64) error {
 	return nil
 }
 
+// FindChild returns the existing sibling with the exact name in a folder
+// (nil parentID = the owner's root), or nil when there is none.
+func (s *Store) FindChild(ownerID int64, parentID *int64, name string) (*FileItem, error) {
+	var row *sql.Row
+	if parentID == nil {
+		row = s.db.QueryRow(`SELECT `+fileCols+` FROM files WHERE owner_id=$1 AND parent_id IS NULL AND name=$2`, ownerID, name)
+	} else {
+		row = s.db.QueryRow(`SELECT `+fileCols+` FROM files WHERE parent_id=$1 AND name=$2`, *parentID, name)
+	}
+	return s.scanFile(row)
+}
+
 // uniqueChildName returns a sibling-unique name, appending " (n)" if needed.
 func (s *Store) uniqueChildName(ownerID int64, parentID *int64, name string, isFolder bool) string {
 	base, ext := name, ""
@@ -1177,18 +1242,70 @@ func (s *Store) AccessFor(fileID int64, u *User) (string, error) {
 	}
 	perm := ""
 	for _, fid := range chain {
-		var p string
-		// grantee_id NULL = shared space, open to everyone
-		err := s.db.QueryRow(`SELECT permission FROM shares WHERE file_id=$1 AND (grantee_id=$2 OR grantee_id IS NULL)
-			ORDER BY CASE permission WHEN 'editor' THEN 0 ELSE 1 END LIMIT 1`, fid, u.ID).Scan(&p)
-		if err == nil {
-			if p == "editor" {
-				return "editor", nil
+		// grantee_id NULL = shared space, open to everyone; a share with a
+		// password_hash only grants access once the user has unlocked the space
+		rows, err := s.db.Query(`SELECT permission, password_hash FROM shares
+			WHERE file_id=$1 AND (grantee_id=$2 OR grantee_id IS NULL)`, fid, u.ID)
+		if err != nil {
+			continue
+		}
+		best := ""
+		for rows.Next() {
+			var p, hash string
+			if err := rows.Scan(&p, &hash); err != nil {
+				continue
 			}
+			if hash != "" && !s.spaceUnlocked(fid, u.ID) {
+				continue
+			}
+			if p == "editor" {
+				best = "editor"
+				break
+			}
+			best = "viewer"
+		}
+		rows.Close()
+		if best == "editor" {
+			return "editor", nil
+		}
+		if best == "viewer" {
 			perm = "viewer"
 		}
 	}
 	return perm, nil
+}
+
+// spaceUnlocked reports whether the user has entered the space's password.
+func (s *Store) spaceUnlocked(fileID, userID int64) bool {
+	var ok bool
+	s.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM space_unlocks WHERE file_id=$1 AND user_id=$2)`, fileID, userID).Scan(&ok)
+	return ok
+}
+
+// LockedSpaceFor returns the id of the nearest ancestor (or self) whose shared
+// space requires a password the user hasn't entered. Owners and admins bypass.
+func (s *Store) LockedSpaceFor(fileID int64, u *User) (int64, bool) {
+	if u.Role == "admin" {
+		return 0, false
+	}
+	chain, err := s.ancestorChain(fileID)
+	if err != nil {
+		return 0, false
+	}
+	for _, fid := range chain {
+		var hash string
+		var ownerID int64
+		err := s.db.QueryRow(`SELECT sh.password_hash, f.owner_id FROM shares sh
+			JOIN files f ON f.id=sh.file_id
+			WHERE sh.file_id=$1 AND sh.grantee_id IS NULL`, fid).Scan(&hash, &ownerID)
+		if err != nil || hash == "" || ownerID == u.ID {
+			continue
+		}
+		if !s.spaceUnlocked(fid, u.ID) {
+			return fid, true
+		}
+	}
+	return 0, false
 }
 
 // ---------- Shares ----------
@@ -1211,10 +1328,10 @@ func (s *Store) GetShare(id int64) (*Share, error) {
 	sh := &Share{}
 	err := s.db.QueryRow(`
 		SELECT sh.id, sh.file_id, sh.owner_id, COALESCE(sh.grantee_id,0), sh.permission, sh.created_at,
-		       COALESCE(u.display_name,'Everyone'), COALESCE(u.username,'everyone')
+		       COALESCE(u.display_name,'Everyone'), COALESCE(u.username,'everyone'), sh.password_hash <> ''
 		FROM shares sh LEFT JOIN users u ON u.id=sh.grantee_id WHERE sh.id=$1`, id).
 		Scan(&sh.ID, &sh.FileID, &sh.OwnerID, &sh.GranteeID, &sh.Permission, &sh.CreatedAt,
-			&sh.GranteeName, &sh.GranteeUser)
+			&sh.GranteeName, &sh.GranteeUser, &sh.Protected)
 	if err != nil {
 		return nil, err
 	}
@@ -1224,7 +1341,7 @@ func (s *Store) GetShare(id int64) (*Share, error) {
 func (s *Store) ListSharesForFile(fileID int64) ([]Share, error) {
 	rows, err := s.db.Query(`
 		SELECT sh.id, sh.file_id, sh.owner_id, COALESCE(sh.grantee_id,0), sh.permission, sh.created_at,
-		       COALESCE(u.display_name,'Everyone'), COALESCE(u.username,'everyone')
+		       COALESCE(u.display_name,'Everyone'), COALESCE(u.username,'everyone'), sh.password_hash <> ''
 		FROM shares sh LEFT JOIN users u ON u.id=sh.grantee_id WHERE sh.file_id=$1 ORDER BY sh.id`, fileID)
 	if err != nil {
 		return nil, err
@@ -1234,7 +1351,7 @@ func (s *Store) ListSharesForFile(fileID int64) ([]Share, error) {
 	for rows.Next() {
 		var sh Share
 		if err := rows.Scan(&sh.ID, &sh.FileID, &sh.OwnerID, &sh.GranteeID, &sh.Permission,
-			&sh.CreatedAt, &sh.GranteeName, &sh.GranteeUser); err != nil {
+			&sh.CreatedAt, &sh.GranteeName, &sh.GranteeUser, &sh.Protected); err != nil {
 			return nil, err
 		}
 		out = append(out, sh)
@@ -1274,6 +1391,43 @@ func (s *Store) UpdateSharePerm(id int64, perm string) error {
 	return err
 }
 
+// SetSharePassword sets (or clears when empty) the bcrypt password hash on a
+// space's wildcard share. Changing or clearing it revokes all existing unlocks.
+func (s *Store) SetSharePassword(id int64, password string) error {
+	hash := ""
+	if password != "" {
+		if len(password) < 4 {
+			return errors.New("password must be at least 4 characters")
+		}
+		h, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
+		if err != nil {
+			return err
+		}
+		hash = string(h)
+	}
+	if _, err := s.db.Exec(`UPDATE shares SET password_hash=$1 WHERE id=$2 AND grantee_id IS NULL`, hash, id); err != nil {
+		return err
+	}
+	_, err := s.db.Exec(`DELETE FROM space_unlocks WHERE file_id = (SELECT file_id FROM shares WHERE id=$1)`, id)
+	return err
+}
+
+// SpacePasswordHash returns the bcrypt hash on a space's wildcard share.
+// protected=false when the space doesn't exist or has no password set.
+func (s *Store) SpacePasswordHash(fileID int64) (hash string, protected bool, err error) {
+	err = s.db.QueryRow(`SELECT password_hash FROM shares WHERE file_id=$1 AND grantee_id IS NULL`, fileID).Scan(&hash)
+	if err != nil {
+		return "", false, err
+	}
+	return hash, hash != "", nil
+}
+
+// UnlockSpace records that a user entered the space password correctly.
+func (s *Store) UnlockSpace(fileID, userID int64) error {
+	_, err := s.db.Exec(`INSERT INTO space_unlocks (file_id, user_id) VALUES ($1,$2) ON CONFLICT DO NOTHING`, fileID, userID)
+	return err
+}
+
 func (s *Store) DeleteShare(id int64) error {
 	_, err := s.db.Exec(`DELETE FROM shares WHERE id=$1`, id)
 	return err
@@ -1294,7 +1448,7 @@ func (s *Store) CountLinks(fileID int64) int {
 // ---------- Links ----------
 
 func (s *Store) CreateLink(fileID, ownerID int64, perm string, expiresHours int) (*Link, error) {
-	if perm != "editor" {
+	if perm != "editor" && perm != "restricted" {
 		perm = "viewer"
 	}
 	token := randToken(12)
@@ -1352,7 +1506,7 @@ func (s *Store) ListLinksForFile(fileID int64) ([]Link, error) {
 }
 
 func (s *Store) UpdateLinkPerm(id int64, perm string) error {
-	if perm != "editor" && perm != "viewer" {
+	if perm != "editor" && perm != "viewer" && perm != "restricted" {
 		return errors.New("invalid permission")
 	}
 	_, err := s.db.Exec(`UPDATE links SET permission=$1 WHERE id=$2`, perm, id)
@@ -1362,6 +1516,54 @@ func (s *Store) UpdateLinkPerm(id int64, perm string) error {
 func (s *Store) DeleteLink(id int64) error {
 	_, err := s.db.Exec(`DELETE FROM links WHERE id=$1`, id)
 	return err
+}
+
+// RecordWatch upserts a viewer-session heartbeat for a public link.
+// delta is seconds of playback since the last heartbeat (clamped by the
+// caller); position/duration are the player's current values.
+func (s *Store) RecordWatch(linkID, fileID int64, session string, delta, position, duration float64) {
+	s.db.Exec(`INSERT INTO link_watch (link_id, file_id, session, watched_seconds, position, max_position, duration)
+		VALUES ($1,$2,$3,$4,$5,$5,$6)
+		ON CONFLICT (link_id, file_id, session) DO UPDATE SET
+			watched_seconds = link_watch.watched_seconds + $4,
+			position = $5,
+			max_position = GREATEST(link_watch.max_position, $5),
+			duration = $6,
+			updated_at = now()`,
+		linkID, fileID, session, delta, position, duration)
+}
+
+// WatchStat is per-file watch analytics for one share link.
+type WatchStat struct {
+	FileID        int64      `json:"file_id"`
+	FileName      string     `json:"file_name"`
+	Views         int        `json:"views"`
+	WatchSeconds  float64    `json:"watch_seconds"`
+	AvgCompletion float64    `json:"avg_completion"` // 0..1
+	LastWatched   *time.Time `json:"last_watched"`
+}
+
+// LinkWatchStats aggregates link_watch rows per file for one link.
+func (s *Store) LinkWatchStats(linkID int64) ([]WatchStat, error) {
+	rows, err := s.db.Query(`SELECT w.file_id, f.name, COUNT(*),
+		COALESCE(SUM(w.watched_seconds),0),
+		COALESCE(AVG(CASE WHEN w.duration > 0 THEN LEAST(w.max_position / w.duration, 1) END),0),
+		MAX(w.updated_at)
+		FROM link_watch w JOIN files f ON f.id = w.file_id
+		WHERE w.link_id=$1 GROUP BY w.file_id, f.name ORDER BY MAX(w.updated_at) DESC`, linkID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []WatchStat
+	for rows.Next() {
+		var st WatchStat
+		if err := rows.Scan(&st.FileID, &st.FileName, &st.Views, &st.WatchSeconds, &st.AvgCompletion, &st.LastWatched); err != nil {
+			return nil, err
+		}
+		out = append(out, st)
+	}
+	return out, rows.Err()
 }
 
 // ---------- Shared spaces ----------
@@ -1374,23 +1576,35 @@ func (s *Store) IsSpaceRoot(fileID int64) bool {
 }
 
 // AddShareAll grants a file to every user — the basis of a shared space.
-func (s *Store) AddShareAll(fileID, ownerID int64, perm string) error {
+// passwordHash (bcrypt, "" = none) makes the space password-protected.
+func (s *Store) AddShareAll(fileID, ownerID int64, perm, passwordHash string) error {
 	if perm != "viewer" {
 		perm = "editor"
 	}
-	_, err := s.db.Exec(`INSERT INTO shares (file_id, owner_id, grantee_id, permission) VALUES ($1,$2,NULL,$3)
-		ON CONFLICT (file_id) WHERE grantee_id IS NULL DO UPDATE SET permission=excluded.permission`,
-		fileID, ownerID, perm)
+	_, err := s.db.Exec(`INSERT INTO shares (file_id, owner_id, grantee_id, permission, password_hash) VALUES ($1,$2,NULL,$3,$4)
+		ON CONFLICT (file_id) WHERE grantee_id IS NULL DO UPDATE SET permission=excluded.permission, password_hash=excluded.password_hash`,
+		fileID, ownerID, perm, passwordHash)
 	return err
 }
 
 // CreateSpace creates a root folder shared with all users.
-func (s *Store) CreateSpace(ownerID int64, name, perm string) (*FileItem, error) {
+func (s *Store) CreateSpace(ownerID int64, name, perm, password string) (*FileItem, error) {
+	hash := ""
+	if password != "" {
+		if len(password) < 4 {
+			return nil, errors.New("password must be at least 4 characters")
+		}
+		h, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
+		if err != nil {
+			return nil, err
+		}
+		hash = string(h)
+	}
 	f, err := s.CreateFolder(ownerID, nil, name)
 	if err != nil {
 		return nil, err
 	}
-	if err := s.AddShareAll(f.ID, ownerID, perm); err != nil {
+	if err := s.AddShareAll(f.ID, ownerID, perm, hash); err != nil {
 		s.DeleteFile(f.ID)
 		return nil, err
 	}
@@ -1403,7 +1617,8 @@ func (s *Store) ListSpaces(u *User) ([]FileItem, error) {
 		SELECT f.id, f.owner_id, f.parent_id, f.name, f.is_folder, f.mime_type, f.size,
 		       f.storage_path, f.created_at, f.updated_at,
 		       sh.permission, u.username,
-		       (SELECT COUNT(*) FROM files c WHERE c.parent_id=f.id)
+		       (SELECT COUNT(*) FROM files c WHERE c.parent_id=f.id),
+		       sh.password_hash <> ''
 		FROM shares sh
 		JOIN files f ON f.id=sh.file_id
 		JOIN users u ON u.id=f.owner_id
@@ -1418,12 +1633,15 @@ func (s *Store) ListSpaces(u *User) ([]FileItem, error) {
 		var f FileItem
 		var perm string
 		if err := rows.Scan(&f.ID, &f.OwnerID, &f.ParentID, &f.Name, &f.IsFolder, &f.MimeType,
-			&f.Size, &f.storagePath, &f.CreatedAt, &f.UpdatedAt, &perm, &f.OwnerName, &f.ItemCount); err != nil {
+			&f.Size, &f.storagePath, &f.CreatedAt, &f.UpdatedAt, &perm, &f.OwnerName, &f.ItemCount, &f.Protected); err != nil {
 			return nil, err
 		}
-		if u.Role == "admin" || f.OwnerID == u.ID {
+		switch {
+		case u.Role == "admin" || f.OwnerID == u.ID:
 			f.Permission = "owner"
-		} else {
+		case f.Protected && !s.spaceUnlocked(f.ID, u.ID):
+			f.Permission = "locked"
+		default:
 			f.Permission = perm
 		}
 		out = append(out, f)

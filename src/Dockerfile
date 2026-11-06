@@ -11,14 +11,16 @@ FROM postgres:18-alpine
 
 # ffmpeg powers video streaming (remux/transcode to fragmented MP4)
 # util-linux (blkid) + libcap (setcap) let Admin → Host files mount
-# external/USB drives read-only — mounts are done via mount(2), so the
-# app's own file capabilities are what matter
+# external/USB drives — mounts are done via mount(2), so the
+# app's own file capabilities are what matter. cap_dac_override lets the
+# superadmin file manager (rename/move/copy/delete) write host files the
+# postgres user doesn't own.
 RUN apk add --no-cache ffmpeg util-linux libcap
 
 COPY --from=build /bin/clouddrive /usr/local/bin/clouddrive
 COPY docker-entrypoint.sh /usr/local/bin/clouddrive-entrypoint
 RUN chmod +x /usr/local/bin/clouddrive-entrypoint && \
-    setcap 'cap_sys_admin,cap_mknod+ep' /usr/local/bin/clouddrive
+    setcap 'cap_sys_admin,cap_mknod,cap_dac_override,cap_fowner+ep' /usr/local/bin/clouddrive
 
 # App data (uploaded blobs) lives in /data; postgres data in /var/lib/postgresql/data.
 # Both persist via a single volume.

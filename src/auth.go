@@ -2,11 +2,9 @@ package main
 
 import (
 	"encoding/json"
-	"net"
 	"net/http"
 	"regexp"
 	"strings"
-	"sync"
 	"time"
 )
 
@@ -73,13 +71,29 @@ func (s *Server) requireAdmin(next http.HandlerFunc) http.HandlerFunc {
 	})
 }
 
+// login brute-force guards: 15 attempts/IP/10min, and 10 attempts per
+// account per 10min so credential stuffing one account stays slow even
+// across rotating source addresses.
+var (
+	loginIPLimiter  = newRateLimiter(15, 10*time.Minute)
+	loginUsrLimiter = newRateLimiter(10, 10*time.Minute)
+)
+
 func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
+	if !loginIPLimiter.allow("ip:" + clientIP(r)) {
+		writeErr(w, 429, "too many login attempts, try again later")
+		return
+	}
 	var in struct {
 		Username string `json:"username"`
 		Password string `json:"password"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
 		writeErr(w, 400, "bad request")
+		return
+	}
+	if !loginUsrLimiter.allow("u:" + strings.ToLower(in.Username)) {
+		writeErr(w, 429, "too many login attempts, try again later")
 		return
 	}
 	u, err := s.store.CheckPassword(in.Username, in.Password)
@@ -91,7 +105,7 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 403, "your account is pending approval by an administrator")
 		return
 	}
-	if err := s.setSessionCookie(w, u); err != nil {
+	if err := s.setSessionCookie(w, r, u); err != nil {
 		writeErr(w, 500, "session error")
 		return
 	}
@@ -99,7 +113,9 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 }
 
 // setSessionCookie creates a session for the user and sets the cookie.
-func (s *Server) setSessionCookie(w http.ResponseWriter, u *User) error {
+// Secure is set whenever the request arrived over TLS (direct or via a
+// proxy forwarding X-Forwarded-Proto) so plain-HTTP dev still works.
+func (s *Server) setSessionCookie(w http.ResponseWriter, r *http.Request, u *User) error {
 	token, err := s.store.CreateSession(u.ID)
 	if err != nil {
 		return err
@@ -109,6 +125,7 @@ func (s *Server) setSessionCookie(w http.ResponseWriter, u *User) error {
 		Value:    token,
 		Path:     "/",
 		HttpOnly: true,
+		Secure:   isSecureReq(r),
 		SameSite: http.SameSiteLaxMode,
 		MaxAge:   7 * 24 * 3600,
 	})
@@ -116,29 +133,7 @@ func (s *Server) setSessionCookie(w http.ResponseWriter, u *User) error {
 }
 
 // registration rate limit: max 10 sign-ups per IP per hour.
-var (
-	regMu       sync.Mutex
-	regAttempts = map[string]int{}
-	regWindow   = time.Now()
-)
-
-func regRateOK(r *http.Request) bool {
-	ip, _, err := net.SplitHostPort(r.RemoteAddr)
-	if err != nil {
-		ip = r.RemoteAddr
-	}
-	regMu.Lock()
-	defer regMu.Unlock()
-	if time.Since(regWindow) > time.Hour {
-		regAttempts = map[string]int{}
-		regWindow = time.Now()
-	}
-	if regAttempts[ip] >= 10 {
-		return false
-	}
-	regAttempts[ip]++
-	return true
-}
+var registerLimiter = newRateLimiter(10, time.Hour)
 
 var regUserRe = regexp.MustCompile(`^[a-z0-9_.-]{2,32}$`)
 
@@ -153,7 +148,7 @@ func (s *Server) handleRegister(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 403, "registration is disabled")
 		return
 	}
-	if !regRateOK(r) {
+	if !registerLimiter.allow(clientIP(r)) {
 		writeErr(w, 429, "too many sign-ups from this address, try later")
 		return
 	}

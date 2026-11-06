@@ -2,11 +2,16 @@ package main
 
 import (
 	"embed"
+	"io"
 	"io/fs"
 	"log"
 	"net/http"
 	"os"
+	"path"
 	"path/filepath"
+	"strings"
+	"sync"
+	"time"
 )
 
 //go:embed static
@@ -31,10 +36,15 @@ func main() {
 		log.Fatalf("seed admin: %v", err)
 	}
 
-	s := &Server{store: store}
+	s := &Server{store: store, tgWake: make(chan struct{}, 1)}
 	// requeue downloads interrupted by a restart; partial files resume
 	s.store.ResetStuckDownloads()
 	s.kickDownloads()
+	// telegram bot: requeue interrupted file downloads, start poller + worker
+	s.store.ResetStuckTelegram()
+	go s.telegramPoller()
+	go s.telegramJanitor()
+	s.kickTelegram()
 
 	static, err := fs.Sub(staticFiles, "static")
 	if err != nil {
@@ -66,6 +76,7 @@ func main() {
 	mux.HandleFunc("GET /api/gallery", s.requireAuth(s.handleGallery))
 	mux.HandleFunc("GET /api/spaces", s.requireAuth(s.handleListSpaces))
 	mux.HandleFunc("POST /api/spaces", s.requireAuth(s.handleCreateSpace))
+	mux.HandleFunc("POST /api/spaces/{id}/unlock", s.requireAuth(s.handleUnlockSpace))
 
 	// Sharing
 	mux.HandleFunc("GET /api/files/{id}/shares", s.requireAuth(s.handleListShares))
@@ -83,6 +94,7 @@ func main() {
 	mux.HandleFunc("POST /api/downloads/{id}/resume", s.requireAuth(s.handleResumeDownload))
 	mux.HandleFunc("DELETE /api/downloads/{id}", s.requireAuth(s.handleDeleteDownload))
 	mux.HandleFunc("PATCH /api/links/{id}", s.requireAuth(s.handleUpdateLink))
+	mux.HandleFunc("GET /api/links/{id}/watch", s.requireAuth(s.handleLinkWatch))
 	mux.HandleFunc("DELETE /api/links/{id}", s.requireAuth(s.handleDeleteLink))
 	mux.HandleFunc("GET /api/cdn", s.requireDeveloper(s.handleCDNList))
 	mux.HandleFunc("POST /api/cdn", s.requireDeveloper(s.handleCDNUpload))
@@ -114,6 +126,7 @@ func main() {
 	mux.HandleFunc("GET /api/public/{token}", s.handlePublicMeta)
 	mux.HandleFunc("GET /api/public/{token}/download", s.handlePublicDownload)
 	mux.HandleFunc("GET /api/public/{token}/stream", s.handlePublicStream)
+	mux.HandleFunc("POST /api/public/{token}/watch", s.handlePublicWatch)
 	mux.HandleFunc("POST /api/public/{token}/upload", s.handlePublicUpload)
 
 	// Embeddable video player page (public — bound to a link token)
@@ -138,9 +151,25 @@ func main() {
 	mux.HandleFunc("POST /api/admin/host/import", s.requireAdmin(s.handleHostImport))
 	mux.HandleFunc("GET /api/admin/host/import/{id}", s.requireAdmin(s.handleHostImportStatus))
 	mux.HandleFunc("POST /api/admin/host/import/{id}/cancel", s.requireAdmin(s.handleHostImportCancel))
+	mux.HandleFunc("GET /api/admin/host/info", s.requireAdmin(s.handleHostInfo))
+	mux.HandleFunc("POST /api/admin/host/rename", s.requireAdmin(s.handleHostRename))
+	mux.HandleFunc("POST /api/admin/host/delete", s.requireAdmin(s.handleHostDelete))
+	mux.HandleFunc("POST /api/admin/host/move", s.requireAdmin(s.handleHostMove))
+	mux.HandleFunc("POST /api/admin/host/copy", s.requireAdmin(s.handleHostCopy))
 	mux.HandleFunc("GET /api/admin/host/drives", s.requireAdmin(s.handleHostDrives))
 	mux.HandleFunc("POST /api/admin/host/drives/mount", s.requireAdmin(s.handleHostDriveMount))
 	mux.HandleFunc("POST /api/admin/host/drives/unmount", s.requireAdmin(s.handleHostDriveUnmount))
+
+	// Telegram bot (admin)
+	mux.HandleFunc("GET /api/admin/telegram", s.requireAdmin(s.handleTelegramGet))
+	mux.HandleFunc("PUT /api/admin/telegram", s.requireAdmin(s.handleTelegramUpdate))
+	mux.HandleFunc("POST /api/admin/telegram/test", s.requireAdmin(s.handleTelegramTest))
+	mux.HandleFunc("POST /api/admin/telegram/scan", s.requireAdmin(s.handleTelegramScan))
+	mux.HandleFunc("GET /api/admin/telegram/destinations", s.requireAdmin(s.handleTelegramDestinations))
+	mux.HandleFunc("GET /api/admin/telegram/queue", s.requireAdmin(s.handleTelegramQueue))
+	mux.HandleFunc("POST /api/admin/telegram/queue/{id}/retry", s.requireAdmin(s.handleTelegramRetry))
+	mux.HandleFunc("POST /api/admin/telegram/queue/{id}/cancel", s.requireAdmin(s.handleTelegramCancel))
+	mux.HandleFunc("DELETE /api/admin/telegram/queue/{id}", s.requireAdmin(s.handleTelegramDelete))
 
 	// Public share page
 	mux.HandleFunc("GET /s/{token}", func(w http.ResponseWriter, r *http.Request) {
@@ -148,11 +177,48 @@ func main() {
 	})
 
 	// Static files + SPA fallback
-	mux.Handle("/", http.FileServer(http.FS(static)))
+	// Static files come from embed.FS (zero modtime) — ServeContent with a
+	// per-boot timestamp so browsers can revalidate via Last-Modified and
+	// every app rebuild/restart busts stale cached assets.
+	bootTime := time.Now()
+	mux.Handle("/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		p := strings.TrimPrefix(path.Clean("/"+r.URL.Path), "/")
+		if p == "" {
+			p = "index.html"
+		}
+		f, err := static.Open(p)
+		if err == nil {
+			if st, _ := f.Stat(); !st.IsDir() {
+				defer f.Close()
+				http.ServeContent(w, r, p, bootTime, f.(io.ReadSeeker))
+				return
+			}
+			f.Close()
+			if f2, err := static.Open(path.Join(p, "index.html")); err == nil {
+				defer f2.Close()
+				http.ServeContent(w, r, p+"/index.html", bootTime, f2.(io.ReadSeeker))
+				return
+			}
+		}
+		// SPA fallback: extension-less non-API paths load the app shell
+		if filepath.Ext(p) == "" && !strings.HasPrefix(r.URL.Path, "/api/") {
+			serveStaticFile(w, static, "index.html")
+			return
+		}
+		http.NotFound(w, r)
+	}))
 
 	log.Printf("CloudDrive listening on http://localhost%s", addr)
 	log.Printf("Data directory: %s", filepath.Clean(dataDir))
-	if err := http.ListenAndServe(addr, mux); err != nil {
+	// ReadHeaderTimeout blocks slowloris; Read/WriteTimeout stay unset so
+	// multi-GB uploads, video streams and live transcodes aren't cut off
+	srv := &http.Server{
+		Addr:              addr,
+		Handler:           s.secure(mux),
+		ReadHeaderTimeout: 15 * time.Second,
+		IdleTimeout:       2 * time.Minute,
+	}
+	if err := srv.ListenAndServe(); err != nil {
 		log.Fatal(err)
 	}
 }
@@ -171,9 +237,13 @@ func serveStaticFile(w http.ResponseWriter, fsys fs.FS, name string) {
 		return
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-cache")
 	w.Write(data)
 }
 
 type Server struct {
-	store *Store
+	store  *Store
+	tgWake chan struct{} // wakes the telegram update poller
+	tgMu   sync.Mutex
+	tgPoll tgPollInfo
 }

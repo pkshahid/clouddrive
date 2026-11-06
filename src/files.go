@@ -66,6 +66,19 @@ func (s *Server) handleListFiles(w http.ResponseWriter, r *http.Request) {
 	}
 	perm, err := s.store.AccessFor(pid, u)
 	if err != nil || perm == "" {
+		if lockID, locked := s.store.LockedSpaceFor(pid, u); locked {
+			name := ""
+			if sp, err := s.store.GetFile(lockID); err == nil {
+				name = sp.Name
+			}
+			writeJSON(w, 403, map[string]any{
+				"error":    "this space is password protected",
+				"locked":   true,
+				"space_id": lockID,
+				"name":     name,
+			})
+			return
+		}
 		writeErr(w, 403, "no access")
 		return
 	}
@@ -181,6 +194,23 @@ func (s *Server) handleUpload(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, "no files")
 		return
 	}
+	// name-conflict gate: any existing sibling → 409 unless overwrite is set
+	overwrite := r.FormValue("overwrite") == "1" || r.FormValue("overwrite") == "true"
+	var conflicts []string
+	for _, fh := range files {
+		name := filepath.Base(fh.Filename)
+		if ex, err := s.store.FindChild(ownerID, parentID, name); err == nil && ex != nil {
+			conflicts = append(conflicts, name)
+		}
+	}
+	if len(conflicts) > 0 && !overwrite {
+		writeJSON(w, 409, map[string]any{
+			"error":    fmt.Sprintf("%d file(s) already exist in this folder: %s", len(conflicts), strings.Join(conflicts, ", ")),
+			"conflict": true,
+			"names":    conflicts,
+		})
+		return
+	}
 	var saved []FileItem
 	for _, fh := range files {
 		src, err := fh.Open()
@@ -188,6 +218,12 @@ func (s *Server) handleUpload(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		name := filepath.Base(fh.Filename)
+		if overwrite {
+			// the pre-scan gated this request; delete the conflicting sibling
+			if ex, err := s.store.FindChild(ownerID, parentID, name); err == nil && ex != nil {
+				s.store.DeleteFile(ex.ID)
+			}
+		}
 		mimeType := fh.Header.Get("Content-Type")
 		if mimeType == "" || mimeType == "application/octet-stream" {
 			if mt := mime.TypeByExtension(filepath.Ext(name)); mt != "" {
@@ -295,12 +331,33 @@ func (s *Server) serveFileContent(w http.ResponseWriter, r *http.Request, f *Fil
 		mt = "application/octet-stream"
 	}
 	w.Header().Set("Content-Type", mt)
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	// user-controlled scriptable content (html/svg/xml) renders in a
+	// sandboxed opaque origin — it can't run script under our session
+	if scriptableMime(mt) {
+		w.Header().Set("Content-Security-Policy", "sandbox")
+	}
 	if inline {
 		w.Header().Set("Content-Disposition", fmt.Sprintf("inline; filename*=UTF-8''%s", sanitizeName(f.Name)))
 	} else {
 		w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename*=UTF-8''%s", sanitizeName(f.Name)))
 	}
 	http.ServeContent(w, r, f.Name, fileModTime(file), file)
+}
+
+// writeConflict reports a same-name sibling collision (HTTP 409); the client
+// asks the user and retries with overwrite set to replace the existing item.
+func writeConflict(w http.ResponseWriter, ex *FileItem) {
+	kind := "file"
+	if ex.IsFolder {
+		kind = "folder"
+	}
+	writeJSON(w, 409, map[string]any{
+		"error":     fmt.Sprintf("a %s named \"%s\" already exists in this folder — replace it?", kind, ex.Name),
+		"conflict":  true,
+		"name":      ex.Name,
+		"is_folder": ex.IsFolder,
+	})
 }
 
 func fileModTime(f *os.File) (t time.Time) {
@@ -328,18 +385,15 @@ func (s *Server) handleUpdateFile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	perm, _ := s.store.AccessFor(id, u)
-	if perm != "owner" && perm != "editor" {
-		writeErr(w, 403, "no write access")
-		return
-	}
-	if perm != "owner" && s.store.IsSpaceRoot(id) {
-		writeErr(w, 403, "only the space owner can modify the space")
+	if perm != "owner" {
+		writeErr(w, 403, "only the file owner or an admin can rename or move it")
 		return
 	}
 	var in struct {
-		Name     *string `json:"name"`
-		ParentID *int64  `json:"parent_id"`
-		Move     bool    `json:"move"`
+		Name      *string `json:"name"`
+		ParentID  *int64  `json:"parent_id"`
+		Move      bool    `json:"move"`
+		Overwrite bool    `json:"overwrite"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
 		writeErr(w, 400, "bad request")
@@ -378,13 +432,32 @@ func (s *Server) handleUpdateFile(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
-		_ = targetOwner
+		if ex, err := s.store.FindChild(targetOwner, target, f.Name); err == nil && ex != nil && ex.ID != id {
+			if !in.Overwrite {
+				writeConflict(w, ex)
+				return
+			}
+			if err := s.store.DeleteFile(ex.ID); err != nil {
+				writeErr(w, 500, "replace failed")
+				return
+			}
+		}
 		if err := s.store.UpdateFile(id, "", target, true); err != nil {
 			writeErr(w, 500, "move failed")
 			return
 		}
 	}
 	if in.Name != nil && *in.Name != "" && *in.Name != f.Name {
+		if ex, err := s.store.FindChild(f.OwnerID, f.ParentID, *in.Name); err == nil && ex != nil && ex.ID != id {
+			if !in.Overwrite {
+				writeConflict(w, ex)
+				return
+			}
+			if err := s.store.DeleteFile(ex.ID); err != nil {
+				writeErr(w, 500, "replace failed")
+				return
+			}
+		}
 		if err := s.store.UpdateFile(id, *in.Name, nil, false); err != nil {
 			writeErr(w, 400, err.Error())
 			return
@@ -404,12 +477,8 @@ func (s *Server) handleDeleteFile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	perm, _ := s.store.AccessFor(id, u)
-	if perm != "owner" && perm != "editor" {
-		writeErr(w, 403, "no write access")
-		return
-	}
-	if perm != "owner" && s.store.IsSpaceRoot(id) {
-		writeErr(w, 403, "only the space owner can delete the space")
+	if perm != "owner" {
+		writeErr(w, 403, "only the file owner or an admin can delete it")
 		return
 	}
 	if err := s.store.DeleteFile(f.ID); err != nil {
@@ -423,18 +492,20 @@ func (s *Server) handleDeleteFile(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleCopyFile(w http.ResponseWriter, r *http.Request) {
 	u := userFrom(r)
 	id, _ := strconv.ParseInt(r.PathValue("id"), 10, 64)
-	if _, err := s.store.GetFile(id); err != nil {
+	src, err := s.store.GetFile(id)
+	if err != nil {
 		writeErr(w, 404, "not found")
 		return
 	}
 	perm, _ := s.store.AccessFor(id, u)
-	if perm == "" {
-		writeErr(w, 403, "no access")
+	if perm != "owner" {
+		writeErr(w, 403, "only the file owner or an admin can copy it")
 		return
 	}
 	var in struct {
-		ParentID *int64 `json:"parent_id"`
-		OwnerID  *int64 `json:"owner_id"`
+		ParentID  *int64 `json:"parent_id"`
+		OwnerID   *int64 `json:"owner_id"`
+		Overwrite bool   `json:"overwrite"`
 	}
 	json.NewDecoder(r.Body).Decode(&in)
 	ownerID := u.ID
@@ -458,6 +529,18 @@ func (s *Server) handleCopyFile(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		ownerID = *in.OwnerID
+	}
+	// a same-named sibling other than the source itself conflicts; self-copies
+	// fall through to uniqueChildName and get a " (2)" suffix as before
+	if ex, err := s.store.FindChild(ownerID, destParent, src.Name); err == nil && ex != nil && ex.ID != id {
+		if !in.Overwrite {
+			writeConflict(w, ex)
+			return
+		}
+		if err := s.store.DeleteFile(ex.ID); err != nil {
+			writeErr(w, 500, "replace failed")
+			return
+		}
 	}
 	nf, err := s.store.CopyFile(id, destParent, ownerID)
 	if err != nil {
@@ -558,6 +641,9 @@ func (s *Server) handleGallery(w http.ResponseWriter, r *http.Request) {
 	shared, err := s.store.SharedWith(u.ID)
 	if err == nil {
 		for _, sh := range shared {
+			if _, locked := s.store.LockedSpaceFor(sh.FileID, u); locked {
+				continue // media in a locked space stays hidden until unlocked
+			}
 			if sh.FileIsFolder {
 				// include media inside shared folders
 				s.collectSharedMedia(sh.FileID, u, sh.Permission, &own, 0)

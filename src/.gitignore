@@ -1,2 +1,22 @@
+# Build output
 /clouddrive
+
+# Local data (file blobs, .dbpass, postgres.log)
 /data/
+
+# Secrets / local env
+.env
+.env.*
+
+# Go
+*.test
+*.out
+coverage.html
+/vendor/
+
+# Editors & OS
+.idea/
+.vscode/
+*.swp
+.DS_Store
+Thumbs.db

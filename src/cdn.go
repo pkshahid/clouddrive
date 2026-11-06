@@ -195,6 +195,10 @@ func (s *Server) handleCDNServe(w http.ResponseWriter, r *http.Request) {
 		mt = "application/octet-stream"
 	}
 	w.Header().Set("Content-Type", mt)
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	if scriptableMime(mt) {
+		w.Header().Set("Content-Security-Policy", "sandbox")
+	}
 	w.Header().Set("Access-Control-Allow-Origin", "*") // CDN objects are embeddable cross-origin
 	w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
 	if r.URL.Query().Get("download") == "1" {

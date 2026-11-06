@@ -51,6 +51,12 @@ function fmtDate(s) {
   if (isNaN(d)) return s;
   return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
 }
+function fmtDuration(sec) {
+  sec = Math.round(sec || 0);
+  if (sec < 60) return sec + 's';
+  const h = Math.floor(sec / 3600), m = Math.round((sec % 3600) / 60);
+  return h ? `${h}h ${m}m` : `${m}m`;
+}
 async function api(path, opts = {}) {
   const res = await fetch(path, {
     headers: opts.body && !(opts.body instanceof FormData) ? { 'Content-Type': 'application/json' } : undefined,
@@ -61,9 +67,29 @@ async function api(path, opts = {}) {
   try { data = await res.json(); } catch (e) { /* non-json */ }
   if (!res.ok) {
     if (res.status === 401 && !path.includes('/login')) showLogin();
-    throw new Error((data && data.error) || `Request failed (${res.status})`);
+    const err = new Error((data && data.error) || `Request failed (${res.status})`);
+    err.status = res.status;
+    err.data = data;
+    throw err;
   }
   return data;
+}
+// runs fn(overwrite=false); on a 409 name-conflict asks the user, then retries
+// with overwrite=true. onDone runs after a successful (re)try.
+async function withReplaceConfirm(fn, onDone) {
+  try {
+    await fn(false);
+    onDone();
+  } catch (err) {
+    if (err?.status === 409 && err.data?.conflict) {
+      confirmModal('Replace existing?', err.data.error, async () => {
+        try { await fn(true); onDone(); }
+        catch (e2) { toast(e2.message, true); }
+      });
+      return;
+    }
+    toast(err.message, true);
+  }
 }
 function toast(msg, isErr) {
   const el = document.createElement('div');
@@ -108,6 +134,7 @@ const ICONS = {
   x: `<svg viewBox="0 0 24 24"><path fill="currentColor" d="M19 6.41L17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>`,
   chevL: `<svg viewBox="0 0 24 24"><path fill="currentColor" d="M15.41 7.41L14 6l-6 6 6 6 1.41-1.41L10.83 12z"/></svg>`,
   chevR: `<svg viewBox="0 0 24 24"><path fill="currentColor" d="M10 6L8.59 7.41 13.17 12l-4.58 4.59L10 18l6-6z"/></svg>`,
+  lock: `<svg viewBox="0 0 24 24"><path fill="currentColor" d="M18 8h-1V6c0-2.76-2.24-5-5-5S7 3.24 7 6v2H6c-1.1 0-2 .9-2 2v10c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2V10c0-1.1-.9-2-2-2zM12 17c-1.1 0-2-.9-2-2s.9-2 2-2 2 .9 2 2-.9 2-2 2zM15.1 8H8.9V6c0-1.71 1.39-3.1 3.1-3.1s3.1 1.39 3.1 3.1v2z"/></svg>`,
   dots: `<svg viewBox="0 0 24 24"><path fill="currentColor" d="M12 8a2 2 0 1 0 0-4 2 2 0 0 0 0 4zm0 2a2 2 0 1 0 0 4 2 2 0 0 0 0-4zm0 6a2 2 0 1 0 0 4 2 2 0 0 0 0-4z"/></svg>`,
   cloud: `<svg viewBox="0 0 24 24"><path fill="currentColor" d="M19.35 10.04A7.49 7.49 0 0 0 12 4C9.11 4 6.6 5.64 5.35 8.04A5.994 5.994 0 0 0 0 14c0 3.31 2.69 6 6 6h13c2.76 0 5-2.24 5-5 0-2.64-2.05-4.78-4.65-4.96z"/></svg>`,
 };
@@ -173,7 +200,7 @@ function typeConfirmModal(title, msg, word, onYes) {
   inp.focus();
   yes.onclick = async () => { await onYes(); bd.close(); };
 }
-function promptModal(title, label, initial, onOk) {
+function promptModal(title, label, initial, onOk, allowEmpty) {
   const bd = openModal(`${modalHead(title)}
     <div class="modal-body"><label>${esc(label)}<input id="pm-val" type="text" value="${esc(initial || '')}"></label></div>
     <div class="modal-foot">
@@ -182,7 +209,7 @@ function promptModal(title, label, initial, onOk) {
     </div>`);
   const inp = $('#pm-val', bd);
   inp.focus(); inp.select();
-  const ok = async () => { const v = inp.value.trim(); if (!v) return; await onOk(v); bd.close(); };
+  const ok = async () => { const v = inp.value.trim(); if (!v && !allowEmpty) return; await onOk(v); bd.close(); };
   $('#pm-ok', bd).onclick = ok;
   inp.onkeydown = e => { if (e.key === 'Enter') ok(); };
 }
@@ -341,6 +368,7 @@ const TITLES = {
   links: 'My Links', downloads: 'Downloads', cdn: 'CDN', keys: 'API keys',
   'admin-overview': 'Overview', 'admin-users': 'Users',
   'admin-storage': 'Storage', 'admin-host': 'Host files', 'admin-api': 'API keys',
+  'admin-telegram': 'Telegram',
 };
 function navigate(section, folderId = null) {
   applyNav({ s: section, f: folderId, b: null, n: section });
@@ -363,6 +391,7 @@ function applyNav(h) {
   $$('.nav-item').forEach(n => n.classList.toggle('active', n.dataset.nav === h.n));
   const sec = state.section;
   if (sec !== 'downloads' && dlTimer) { clearInterval(dlTimer); dlTimer = null; }
+  if (sec !== 'admin-telegram' && tgTimer) { clearInterval(tgTimer); tgTimer = null; }
   $('#toolbar').style.display = sec === 'drive' ? 'flex' : 'none';
   $('#search-box').style.display = sec === 'drive' ? 'flex' : 'none';
   $('#view-toggle').style.display = ['drive', 'shared'].includes(sec) ? 'flex' : 'none';
@@ -379,6 +408,7 @@ function applyNav(h) {
   else if (sec === 'admin-users') renderAdminUsers();
   else if (sec === 'admin-storage') renderAdminStorage();
   else if (sec === 'admin-host') renderHost();
+  else if (sec === 'admin-telegram') renderTelegram();
   if (sec !== 'drive') renderBreadcrumb();
 }
 
@@ -450,7 +480,7 @@ async function loadFolder(folderId) {
     state.folderPerm = d.permission || 'owner';
     renderBreadcrumb();
     renderItems();
-    let hint = state.folderPerm === 'editor' ? 'Shared folder — you can edit'
+    let hint = state.folderPerm === 'editor' ? 'Shared folder — you can add files; only owners can rename, move, copy or delete'
       : state.folderPerm === 'viewer' ? 'Shared folder — view only' : '';
     if (state.browseUser) {
       $('#toolbar-hint').innerHTML =
@@ -464,8 +494,43 @@ async function loadFolder(folderId) {
     $('#btn-folder').disabled = !['owner', 'editor'].includes(state.folderPerm);
     pushNav();
   } catch (err) {
+    if (err.data?.locked) {
+      c.innerHTML = `<div class="empty-state">${ICONS.lock}
+        <h3>"${esc(err.data.name || 'This space')}" is password protected</h3>
+        <p>Enter the space password to view its contents</p>
+        <p><button class="btn btn-primary" id="unlock-cta">Unlock</button></p></div>`;
+      $('#unlock-cta', c)?.addEventListener('click', () =>
+        unlockSpaceDialog(err.data.space_id, err.data.name, () => loadFolder(folderId)));
+      unlockSpaceDialog(err.data.space_id, err.data.name, () => loadFolder(folderId));
+      return;
+    }
     c.innerHTML = `<div class="empty-state"><h3>${esc(err.message)}</h3></div>`;
   }
+}
+
+// asks for a shared space's password once; the server records the unlock
+function unlockSpaceDialog(spaceId, name, after) {
+  const bd = openModal(`${modalHead('Password protected space')}
+    <div class="modal-body">
+      <p style="color:var(--muted);margin-top:0">"${esc(name || 'This space')}" is visible to everyone, but opening it requires the password set by its owner.</p>
+      <label>Space password<input id="sp-pw" type="password" autocomplete="off"></label>
+    </div>
+    <div class="modal-foot">
+      <button class="btn modal-x">Cancel</button>
+      <button class="btn btn-primary" id="sp-go">Unlock</button>
+    </div>`);
+  const inp = $('#sp-pw', bd);
+  inp.focus();
+  const go = async () => {
+    try {
+      await api(`/api/spaces/${spaceId}/unlock`, { method: 'POST', body: JSON.stringify({ password: inp.value }) });
+      bd.close();
+      toast('Space unlocked');
+      after();
+    } catch (err) { toast(err.message, true); }
+  };
+  $('#sp-go', bd).onclick = go;
+  inp.onkeydown = e => { if (e.key === 'Enter') go(); };
 }
 
 function renderBreadcrumb() {
@@ -568,9 +633,9 @@ function fileCtxMenu(x, y, f) {
     entries.push({ label: 'Download', icon: ICONS.download, fn: () => downloadFile(f) });
   }
   entries.push('-');
-  if (canWrite) entries.push({ label: 'Cut', icon: ICONS.cut, fn: () => setClip(f, 'cut') });
-  entries.push({ label: 'Copy', icon: ICONS.copy, fn: () => setClip(f, 'copy') });
-  if (f.is_folder && state.clipboard) {
+  if (isOwner) entries.push({ label: 'Cut', icon: ICONS.cut, fn: () => setClip(f, 'cut') });
+  if (isOwner) entries.push({ label: 'Copy', icon: ICONS.copy, fn: () => setClip(f, 'copy') });
+  if (f.is_folder && state.clipboard && canWrite) {
     entries.push({ label: 'Paste into', icon: ICONS.paste, fn: () => pasteInto(f.id) });
   }
   if (isOwner) entries.push({ label: 'Share', icon: ICONS.share, fn: () => shareDialog(f) });
@@ -578,13 +643,13 @@ function fileCtxMenu(x, y, f) {
     entries.push({ label: 'Embed video…', icon: ICONS.code, fn: () => embedDialog(f) });
   }
   entries.push('-');
-  if (canWrite) {
+  if (isOwner) {
     entries.push({ label: 'Rename', icon: ICONS.rename, fn: () => renameDialog(f) });
-    if (isOwner) entries.push({ label: 'Move to…', icon: ICONS.move, fn: () => moveDialog(f) });
+    entries.push({ label: 'Move to…', icon: ICONS.move, fn: () => moveDialog(f) });
+    entries.push({ label: 'Copy to…', icon: ICONS.copy, fn: () => copyToDialog(f) });
   }
-  entries.push({ label: 'Copy to…', icon: ICONS.copy, fn: () => copyToDialog(f) });
   if (canWrite) entries.push({ label: 'Compress to .zip', icon: ICONS.zip, fn: () => compressItem(f) });
-  if (canWrite) {
+  if (isOwner) {
     entries.push('-');
     entries.push({ label: 'Delete', icon: ICONS.trash, danger: true, fn: () => deleteItem(f) });
   }
@@ -611,21 +676,19 @@ async function pasteInto(destId) {
   const clip = state.clipboard;
   if (!clip) return;
   const dest = destId === undefined ? state.folderId : destId;
-  try {
+  await withReplaceConfirm(async ow => {
     if (clip.mode === 'cut') {
-      await api(`/api/files/${clip.item.id}`, { method: 'PATCH', body: JSON.stringify({ move: true, parent_id: dest }) });
+      await api(`/api/files/${clip.item.id}`, { method: 'PATCH', body: JSON.stringify({ move: true, parent_id: dest, overwrite: ow }) });
       state.clipboard = null;
       toast('Moved');
     } else {
       await api(`/api/files/${clip.item.id}/copy`, {
         method: 'POST',
-        body: JSON.stringify({ parent_id: dest, owner_id: dest == null && state.browseUser ? state.browseUser.id : null }),
+        body: JSON.stringify({ parent_id: dest, owner_id: dest == null && state.browseUser ? state.browseUser.id : null, overwrite: ow }),
       });
       toast('Pasted');
     }
-    updatePasteBtn();
-    loadFolder(state.folderId);
-  } catch (err) { toast(err.message, true); }
+  }, () => { updatePasteBtn(); loadFolder(state.folderId); });
 }
 
 async function downloadFile(f) {
@@ -637,9 +700,9 @@ async function downloadFile(f) {
 
 async function renameDialog(f, after) {
   promptModal('Rename', 'New name', f.name, async v => {
-    await api(`/api/files/${f.id}`, { method: 'PATCH', body: JSON.stringify({ name: v }) });
-    toast('Renamed');
-    (after || (() => loadFolder(state.folderId)))();
+    await withReplaceConfirm(
+      ow => api(`/api/files/${f.id}`, { method: 'PATCH', body: JSON.stringify({ name: v, overwrite: ow }) }),
+      () => { toast('Renamed'); (after || (() => loadFolder(state.folderId)))(); });
   });
 }
 
@@ -743,11 +806,12 @@ document.addEventListener('keydown', e => {
   if (e.target.closest('input, textarea, select, [contenteditable]')) return;
   const f = state.selected;
   const mod = e.ctrlKey || e.metaKey;
-  if (mod && e.key === 'c' && f) { e.preventDefault(); setClip(f, 'copy'); }
-  else if (mod && e.key === 'x' && f) { e.preventDefault(); setClip(f, 'cut'); }
+  const owns = f && (f.permission === 'owner' || state.user.role === 'admin' || f.owner_id === state.user.id);
+  if (mod && e.key === 'c' && owns) { e.preventDefault(); setClip(f, 'copy'); }
+  else if (mod && e.key === 'x' && owns) { e.preventDefault(); setClip(f, 'cut'); }
   else if (mod && e.key === 'v' && state.clipboard) { e.preventDefault(); pasteInto(); }
-  else if (e.key === 'F2' && f) { e.preventDefault(); renameDialog(f); }
-  else if (e.key === 'Delete' && f) { e.preventDefault(); deleteItem(f); }
+  else if (e.key === 'F2' && owns) { e.preventDefault(); renameDialog(f); }
+  else if (e.key === 'Delete' && owns) { e.preventDefault(); deleteItem(f); }
 });
 
 function previewFile(f, list) {
@@ -777,7 +841,7 @@ async function shareDialog(f) {
       </div>
       <div id="tab-links" class="hidden">
         <div class="share-add">
-          <select id="lk-perm"><option value="viewer">Anyone with link · Viewer</option><option value="editor">Anyone with link · Editor</option></select>
+          <select id="lk-perm"><option value="viewer">Anyone with link · Viewer</option><option value="restricted">Anyone with link · View only (no download)</option><option value="editor">Anyone with link · Editor</option></select>
           <select id="lk-exp">
             <option value="0">Never expires</option><option value="24">24 hours</option>
             <option value="168">7 days</option><option value="720">30 days</option>
@@ -816,13 +880,24 @@ async function shareDialog(f) {
           <option value="viewer" ${sh.permission === 'viewer' ? 'selected' : ''}>Viewer</option>
           <option value="editor" ${sh.permission === 'editor' ? 'selected' : ''}>Editor</option>
         </select>
+        ${sh.grantee_id === 0 ? `<button class="icon-btn sh-lock" title="${sh.protected ? 'Change space password' : 'Set space password'}" style="${sh.protected ? 'color:var(--accent-dark)' : ''}">${ICONS.lock}</button>` : ''}
         <button class="icon-btn sh-del" title="Remove">${ICONS.x}</button>
       </div>`).join('');
     $$('.share-row', list).forEach(row => {
       const id = +row.dataset.id;
+      const shr = d.items.find(x => x.id === id);
       $('.sh-perm', row).onchange = async e => {
         await api(`/api/shares/${id}`, { method: 'PATCH', body: JSON.stringify({ permission: e.target.value }) });
         toast('Permission updated');
+      };
+      const lockBtn = $('.sh-lock', row);
+      if (lockBtn) lockBtn.onclick = () => {
+        promptModal(shr.protected ? 'Change space password' : 'Set space password',
+          'Password — leave empty to remove protection', '', async v => {
+            await api(`/api/shares/${id}`, { method: 'PATCH', body: JSON.stringify({ password: v }) });
+            toast(v ? 'Password set — everyone must enter it to open the space' : 'Password protection removed');
+            refreshShares();
+          }, true);
       };
       $('.sh-del', row).onclick = async () => {
         await api(`/api/shares/${id}`, { method: 'DELETE' });
@@ -844,14 +919,29 @@ async function shareDialog(f) {
       return `<div class="link-row" data-id="${l.id}">
         <select class="sh-perm lk-perm" title="Link access">
           <option value="viewer" ${l.permission === 'viewer' ? 'selected' : ''}>Viewer</option>
+          <option value="restricted" ${l.permission === 'restricted' ? 'selected' : ''}>View only</option>
           <option value="editor" ${l.permission === 'editor' ? 'selected' : ''}>Editor</option>
         </select>
         <span class="lurl">${esc(url)}</span>
         ${l.expires_at ? `<span class="ssub" title="Expires">${fmtDate(l.expires_at)}</span>` : ''}
         <button class="icon-btn lk-copy" title="Copy link" data-url="${esc(url)}">${ICONS.copy}</button>
         <button class="icon-btn lk-del" title="Delete">${ICONS.trash}</button>
-      </div>`;
+      </div>
+      <div class="ssub lk-watch" data-id="${l.id}"></div>`;
     }).join('');
+    // embed watch analytics per link (only rendered when views exist)
+    d.items.forEach(async l => {
+      const el = $(`.lk-watch[data-id="${l.id}"]`, list);
+      if (!el) return;
+      try {
+        const w = await api(`/api/links/${l.id}/watch`);
+        if (!w.items?.length) return;
+        const many = w.items.length > 1;
+        el.innerHTML = w.items.map(st =>
+          `${many ? esc(st.file_name) + ' — ' : ''}${st.views} view${st.views === 1 ? '' : 's'} · ${fmtDuration(st.watch_seconds)} watched · avg ${Math.round(st.avg_completion * 100)}%`
+        ).join('<br>');
+      } catch { /* older server or no stats */ }
+    });
     $$('.lk-copy', list).forEach(b => b.onclick = () => {
       copyText(b.dataset.url, 'Link copied');
     });
@@ -941,25 +1031,25 @@ function folderPickerDialog(title, btnLabel, excludeId, onPick) {
 
 function moveDialog(f) {
   folderPickerDialog(`Move "${f.name}"`, 'Move here', f.id, async dest => {
-    await api(`/api/files/${f.id}`, { method: 'PATCH', body: JSON.stringify({ move: true, parent_id: dest }) });
-    toast('Moved');
-    loadFolder(state.folderId);
+    await withReplaceConfirm(
+      ow => api(`/api/files/${f.id}`, { method: 'PATCH', body: JSON.stringify({ move: true, parent_id: dest, overwrite: ow }) }),
+      () => { toast('Moved'); loadFolder(state.folderId); });
   });
 }
 
 function copyToDialog(f) {
   folderPickerDialog(`Copy "${f.name}" to…`, 'Copy here', f.id, async dest => {
-    await api(`/api/files/${f.id}/copy`, {
-      method: 'POST',
-      body: JSON.stringify({ parent_id: dest, owner_id: dest == null && state.browseUser ? state.browseUser.id : null }),
-    });
-    toast('Copied');
-    loadFolder(state.folderId);
+    await withReplaceConfirm(
+      ow => api(`/api/files/${f.id}/copy`, {
+        method: 'POST',
+        body: JSON.stringify({ parent_id: dest, owner_id: dest == null && state.browseUser ? state.browseUser.id : null, overwrite: ow }),
+      }),
+      () => { toast('Copied'); loadFolder(state.folderId); });
   });
 }
 
 /* ---------------- upload ---------------- */
-function uploadFiles(fileList) {
+function uploadFiles(fileList, overwrite) {
   const files = [...fileList];
   if (!files.length) return;
   const bar = document.createElement('div');
@@ -970,6 +1060,7 @@ function uploadFiles(fileList) {
   const fd = new FormData();
   if (state.folderId) fd.append('parent', state.folderId);
   if (state.browseUser) fd.append('owner', state.browseUser.id);
+  if (overwrite) fd.append('overwrite', '1');
   files.forEach(f => fd.append('files', f));
   const xhr = new XMLHttpRequest();
   xhr.open('POST', '/api/upload');
@@ -981,10 +1072,15 @@ function uploadFiles(fileList) {
     if (xhr.status === 200) {
       toast('Upload complete');
       loadFolder(state.folderId);
-    } else {
-      try { toast(JSON.parse(xhr.responseText).error || 'Upload failed', true); }
-      catch { toast('Upload failed', true); }
+      return;
     }
+    let d = null;
+    try { d = JSON.parse(xhr.responseText); } catch { /* non-json */ }
+    if (xhr.status === 409 && d?.conflict) {
+      confirmModal('Replace existing?', d.error, () => uploadFiles(files, true));
+      return;
+    }
+    toast(d?.error || 'Upload failed', true);
   };
   xhr.onerror = () => { bar.remove(); toast('Upload failed', true); };
   xhr.send(fd);
@@ -1545,7 +1641,7 @@ async function renderSpaces() {
           <span class="ficon">${ICONS.cloud}</span>
           <span class="fname">${esc(sp.name)}</span>
           <span class="fcell">@${esc(sp.owner_name)}${sp.permission === 'owner' ? ' (you)' : ''}</span>
-          <span class="fcell"><span class="pill ${sp.permission === 'owner' ? 'admin' : sp.permission}">${sp.permission === 'owner' ? 'owner' : sp.permission === 'editor' ? 'everyone can edit' : 'view only'}</span></span>
+          <span class="fcell"><span class="pill ${sp.permission === 'owner' ? 'admin' : sp.permission}">${sp.permission === 'owner' ? 'owner' : sp.permission === 'locked' ? 'password required' : sp.permission === 'editor' ? 'everyone can edit' : 'view only'}</span>${sp.protected ? ` <span class="pill viewer" title="Password protected">${ICONS.lock}</span>` : ''}</span>
           <span class="fcell">${sp.item_count ?? 0}</span>
           <span class="fcell">${fmtDate(sp.created_at)}</span>
           <button class="icon-btn act-dots">${ICONS.dots}</button>
@@ -1569,6 +1665,9 @@ async function renderSpaces() {
             { label: 'Rename space', icon: ICONS.rename, fn: () => renameDialog(sp, () => renderSpaces()) },
             { label: 'Delete space', icon: ICONS.trash, danger: true, fn: () => deleteItem(sp, () => renderSpaces()) },
           ] : []),
+          ...(sp.permission === 'locked' ? [
+            { label: 'Unlock with password…', icon: ICONS.lock, fn: () => unlockSpaceDialog(sp.id, sp.name, () => openSpace(sp)) },
+          ] : []),
         ]);
       };
     });
@@ -1589,7 +1688,9 @@ function newSpaceDialog() {
           <option value="viewer">Everyone can view only</option>
         </select>
       </label>
-      <p class="fcell" style="font-size:12px">All user accounts will be able to open this space. New accounts get access automatically.</p>
+      <label>Password <span style="color:var(--muted);font-weight:400">(optional)</span>
+        <input id="ns-pass" type="password" placeholder="Require a password to open" autocomplete="new-password"></label>
+      <p class="fcell" style="font-size:12px">All user accounts can see this space. With a password set, everyone except you and admins must enter it once to open the space.</p>
     </div>
     <div class="modal-foot">
       <button class="btn modal-x">Cancel</button>
@@ -1600,7 +1701,7 @@ function newSpaceDialog() {
     const name = $('#ns-name', bd).value.trim();
     if (!name) return;
     try {
-      await api('/api/spaces', { method: 'POST', body: JSON.stringify({ name, permission: $('#ns-perm', bd).value }) });
+      await api('/api/spaces', { method: 'POST', body: JSON.stringify({ name, permission: $('#ns-perm', bd).value, password: $('#ns-pass', bd).value }) });
       bd.close();
       toast('Space created — everyone can access it');
       renderSpaces();
@@ -1656,6 +1757,7 @@ async function renderMyLinks() {
           <span class="fname">${esc(l.file_name)}</span>
           <span class="fcell"><select class="sh-perm lk-perm" title="Link access">
             <option value="viewer" ${l.permission === 'viewer' ? 'selected' : ''}>Viewer</option>
+            <option value="restricted" ${l.permission === 'restricted' ? 'selected' : ''}>View only</option>
             <option value="editor" ${l.permission === 'editor' ? 'selected' : ''}>Editor</option>
           </select></span>
           <span class="fcell">${l.expires_at ? fmtDate(l.expires_at) : 'Never'}</span>
@@ -1989,6 +2091,218 @@ async function renderAdminStorage() {
   }
 }
 
+/* ---------------- admin: telegram bot ---------------- */
+let tgTimer = null;
+
+const TG_STATUS = {
+  pending: ['Pending', 'viewer'], downloading: ['Downloading', 'editor'],
+  done: ['Done', 'editor'], error: ['Failed', 'admin'], cancelled: ['Cancelled', 'viewer'],
+};
+
+async function renderTelegram() {
+  const c = $('#content');
+  c.innerHTML = '<div class="empty-state">Loading…</div>';
+  let d;
+  try { d = await api('/api/admin/telegram'); }
+  catch (err) { c.innerHTML = `<div class="empty-state"><h3>${esc(err.message)}</h3></div>`; return; }
+  const cfg = d.config, stats = d.stats || {}, poller = d.poller || {};
+  const configured = cfg.token_set && !!cfg.chat_id;
+  c.innerHTML = `
+    <div class="section-title">Telegram bot</div>
+    <div class="stat-card" style="margin-bottom:6px">
+      <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px">
+        <div style="min-width:0">
+          <div style="font-weight:650;font-size:15px">
+            ${cfg.enabled ? 'Listening for new file messages ' : 'Bot disabled '}
+            ${cfg.enabled && poller.running ? '<span class="pill editor">polling</span>' : ''}
+            ${poller.last_error ? `<span class="pill admin" title="${esc(poller.last_error)}">poll error</span>` : ''}
+          </div>
+          <div class="slabel">${configured
+            ? `chat ${esc(String(cfg.chat_id))} · downloads to ${esc(cfg.dest_label || cfg.download_path)}`
+            : 'Set a bot token and chat ID to start listening'}${poller.last_error ? ` · ${esc(poller.last_error)}` : ''}</div>
+        </div>
+        <label style="display:flex;align-items:center;gap:8px;font-size:13.5px;cursor:pointer;margin:0">
+          <input type="checkbox" id="tg-enabled" ${cfg.enabled ? 'checked' : ''} style="width:auto"> Enabled
+        </label>
+      </div>
+    </div>
+    <div class="stat-card">
+      <label>Bot token
+        <input id="tg-token" type="password" autocomplete="off" spellcheck="false"
+          placeholder="${cfg.token_set ? 'Saved (' + esc(cfg.token_hint) + ') — enter a new token to replace' : 'Token from @BotFather'}"></label>
+      <label>Telegram username
+        <input id="tg-username" type="text" spellcheck="false" value="${esc(cfg.username)}"
+          placeholder="@username — click Scan, then send any message to the bot"></label>
+      <label>Chat ID
+        <input id="tg-chat" type="text" spellcheck="false" value="${cfg.chat_id || ''}"
+          placeholder="detected by Scan, or enter manually"></label>
+      <label>Download destination
+        <select id="tg-dest"></select></label>
+      <label id="tg-path-wrap" class="hidden">Custom path
+        <input id="tg-path" type="text" spellcheck="false" placeholder="/absolute/path"></label>
+      <label>Bot API server <span class="slabel">(optional)</span>
+        <input id="tg-api" type="text" spellcheck="false" value="${esc(cfg.api_base)}"
+          placeholder="https://api.telegram.org"></label>
+      <div class="slabel" style="margin:-8px 0 4px">Leave empty to use telegram.org — files up to 20 MB. Point to a self-hosted Bot API server to download files up to 2 GB.</div>
+      <div class="form-error hidden" id="tg-err"></div>
+      <div class="slabel hidden" id="tg-scan-status"></div>
+      <div style="display:flex;gap:10px;flex-wrap:wrap">
+        <button class="btn btn-primary" id="tg-save">Save configuration</button>
+        <button class="btn" id="tg-test">Test token</button>
+        <button class="btn" id="tg-scan">Scan for chat ID</button>
+      </div>
+      <p class="slabel" style="margin-top:10px">The bot watches the chat for new file messages
+        (documents, photos, videos, audio…) and downloads them to the path above, oldest first.
+        Leave the token field empty to keep the saved token.<br>
+        api.telegram.org caps downloads at 20&nbsp;MB — for larger files (up to Telegram's
+        2&nbsp;GB limit) point the API server at a local <code>telegram-bot-api</code> instance,
+        e.g. <code>http://localhost:8081</code>. Switching servers logs the bot out of the old one.</p>
+    </div>
+    <div class="sec-head" style="margin-top:18px">
+      <div>Message queue · ${stats.pending || 0} pending · ${stats.downloading || 0} downloading · ${stats.done || 0} done · ${stats.error || 0} failed</div>
+    </div>
+    <div id="tg-queue"></div>`;
+
+  // populate the destination dropdown (My Drive / spaces / external drives)
+  const sel = $('#tg-dest', c);
+  try {
+    const dd = await api('/api/admin/telegram/destinations');
+    const groups = {};
+    (dd.items || []).forEach(o => { (groups[o.group] ||= []).push(o); });
+    sel.innerHTML = Object.entries(groups).map(([g, os]) =>
+      `<optgroup label="${esc(g)}">${os.map(o =>
+        `<option value="${esc(o.value)}">${esc(o.label)}</option>`).join('')}</optgroup>`).join('');
+  } catch { sel.innerHTML = '<option value="custom">Custom path…</option>'; }
+  const curDest = cfg.destination || '';
+  if ([...sel.options].some(o => o.value === curDest)) sel.value = curDest;
+  else sel.value = 'custom';
+  const pathWrap = $('#tg-path-wrap', c);
+  const pathInp = $('#tg-path', c);
+  pathInp.value = curDest.startsWith('path:') ? curDest.slice(5) : (cfg.download_path || '');
+  const syncDestVis = () => pathWrap.classList.toggle('hidden', sel.value !== 'custom');
+  sel.onchange = syncDestVis;
+  syncDestVis();
+
+  const save = async () => {
+    const errEl = $('#tg-err', c);
+    errEl.classList.add('hidden');
+    const body = {
+      enabled: $('#tg-enabled', c).checked,
+      chat_id: $('#tg-chat', c).value.trim() || '0',
+      username: $('#tg-username', c).value.trim().replace(/^@/, ''),
+      destination: sel.value === 'custom' ? 'path:' + pathInp.value.trim() : sel.value,
+      api_base: $('#tg-api', c).value.trim(),
+    };
+    const tok = $('#tg-token', c).value.trim();
+    if (tok) body.bot_token = tok;
+    try {
+      await api('/api/admin/telegram', { method: 'PUT', body: JSON.stringify(body) });
+      toast('Telegram settings saved');
+      renderTelegram();
+    } catch (err) {
+      errEl.textContent = err.message;
+      errEl.classList.remove('hidden');
+    }
+  };
+  $('#tg-save', c).onclick = save;
+  $('#tg-enabled', c).onchange = save;
+  $('#tg-test', c).onclick = async () => {
+    try {
+      const r = await api('/api/admin/telegram/test', {
+        method: 'POST', body: JSON.stringify({
+          token: $('#tg-token', c).value.trim(),
+          api_base: $('#tg-api', c).value.trim(),
+        }),
+      });
+      toast(`Connected as @${r.bot.username || r.bot.first_name}`);
+    } catch (err) { toast(err.message, true); }
+  };
+  $('#tg-scan', c).onclick = async () => {
+    const errEl = $('#tg-err', c), status = $('#tg-scan-status', c), btn = $('#tg-scan', c);
+    const uname = $('#tg-username', c).value.trim().replace(/^@/, '');
+    if (!uname) { errEl.textContent = 'Enter a Telegram username first'; errEl.classList.remove('hidden'); return; }
+    errEl.classList.add('hidden');
+    btn.disabled = true;
+    status.textContent = `Scanning… send any message to the bot from @${uname} now`;
+    status.classList.remove('hidden');
+    try {
+      // persist token/username first so the scan uses fresh credentials
+      const body = {
+        username: uname,
+        api_base: $('#tg-api', c).value.trim(),
+      };
+      const tok = $('#tg-token', c).value.trim();
+      if (tok) body.bot_token = tok;
+      await api('/api/admin/telegram', { method: 'PUT', body: JSON.stringify(body) });
+      const r = await api('/api/admin/telegram/scan', {
+        method: 'POST', body: JSON.stringify({ username: uname }),
+      });
+      $('#tg-chat', c).value = r.chat_id;
+      status.textContent = `Found @${uname} — chat_id ${r.chat_id} saved`;
+      toast(`Chat ID detected: ${r.chat_id}`);
+    } catch (err) {
+      status.classList.add('hidden');
+      errEl.textContent = err.message;
+      errEl.classList.remove('hidden');
+    }
+    btn.disabled = false;
+  };
+
+  const paint = async () => {
+    let q;
+    try { q = await api('/api/admin/telegram/queue'); } catch { return; }
+    if (state.section !== 'admin-telegram') return;
+    const el = $('#tg-queue', c);
+    if (!el) return;
+    const items = q.items || [];
+    if (!items.length) {
+      el.innerHTML = `<div class="empty-state">${ICONS.download}
+        <h3>Queue is empty</h3><p>Files sent to the bot chat will appear here</p></div>`;
+      return;
+    }
+    el.innerHTML = `<div class="dl-page">${items.map(x => {
+      const st = TG_STATUS[x.status] || [x.status, 'viewer'];
+      const pct = x.file_size > 0 ? Math.min(100, Math.round(x.downloaded_bytes * 100 / x.file_size)) : null;
+      const sizeStr = x.status === 'downloading'
+        ? `${fmtSize(x.downloaded_bytes)} / ${fmtSize(x.file_size)}${pct != null ? ` (${pct}%)` : ''}`
+        : fmtSize(x.file_size);
+      const acts = [];
+      if (x.status === 'done' && x.drive_file_id)
+        acts.push(`<button class="icon-btn tg-open" title="Open file">${ICONS.eye}</button>`);
+      if (x.status === 'pending' || x.status === 'downloading')
+        acts.push(`<button class="icon-btn tg-stop" title="Cancel download">${ICONS.stop}</button>`);
+      if (x.status === 'error' || x.status === 'cancelled')
+        acts.push(`<button class="icon-btn tg-retry" title="Retry">${ICONS.retry}</button>`);
+      if (x.status !== 'downloading')
+        acts.push(`<button class="icon-btn tg-del" title="Remove from queue">${ICONS.trash}</button>`);
+      const status = x.status === 'downloading' && pct != null ? `Downloading ${pct}%` : st[0];
+      const sub = x.status === 'error' ? esc(x.error || 'failed')
+        : (x.status === 'done' ? esc(x.local_path) + ' · ' : '') + esc(sizeStr) + ' · ' + fmtDate(x.created_at);
+      return `<div class="dl-row" data-id="${x.id}">
+        <div class="dl-meta">
+          <div class="dl-name">${esc(x.file_name || x.kind)}</div>
+          <div class="dl-url">${esc(x.kind)} · from ${esc(x.sender || 'unknown')}${x.caption ? ' · ' + esc(x.caption) : ''}</div>
+          <div class="dl-sub">${sub}</div>
+        </div>
+        ${x.status === 'downloading' ? `<div class="progress dl-progress"><div style="width:${pct ?? 0}%"></div></div>` : ''}
+        <span class="pill ${st[1]}">${esc(status)}</span>
+        <span class="dl-acts">${acts.join('')}</span>
+      </div>`;
+    }).join('')}</div>`;
+    $$('.dl-row', el).forEach(row => {
+      const x = items.find(i => i.id === +row.dataset.id);
+      const act = fn => async () => { try { await fn(); paint(); } catch (err) { toast(err.message, true); } };
+      const b = sel => $(sel, row);
+      if (b('.tg-retry')) b('.tg-retry').onclick = act(() => api(`/api/admin/telegram/queue/${x.id}/retry`, { method: 'POST' }));
+      if (b('.tg-stop')) b('.tg-stop').onclick = act(() => api(`/api/admin/telegram/queue/${x.id}/cancel`, { method: 'POST' }));
+      if (b('.tg-del')) b('.tg-del').onclick = act(() => api(`/api/admin/telegram/queue/${x.id}`, { method: 'DELETE' }));
+      if (b('.tg-open')) b('.tg-open').onclick = () => previewFile({ id: x.drive_file_id, name: x.local_path || x.file_name });
+    });
+  };
+  await paint();
+  tgTimer = setInterval(paint, 2000);
+}
+
 /* ---------------- host files (admin) ---------------- */
 function hostEntryUrls(p) {
   const q = '?path=' + encodeURIComponent(p);
@@ -1996,6 +2310,104 @@ function hostEntryUrls(p) {
 }
 function hostPreview(list, idx) {
   openLightbox(list, idx);
+}
+// superadmin file ops on the host fs / mounted drives
+function hostCtxMenu(x, y, h, p, lbList) {
+  const li = lbList.findIndex(z => z.hpath === p);
+  const entries = [];
+  if (h.dir) entries.push({ label: 'Open', icon: ICONS.folder, fn: () => { state.hostPath = p; renderHost(); } });
+  else if (li >= 0) entries.push({ label: 'Preview', icon: ICONS.eye, fn: () => hostPreview(lbList, li) });
+  if (!h.dir) entries.push({ label: 'Download', icon: ICONS.download, fn: () => location.href = hostEntryUrls(p).dl });
+  entries.push({ label: 'Copy to CloudDrive…', icon: ICONS.upload, fn: () => hostImportDialog(p, h.name) });
+  entries.push('-');
+  entries.push({ label: 'Rename', icon: ICONS.rename, fn: () => hostRename(p, h.name) });
+  entries.push({ label: 'Move to…', icon: ICONS.move, fn: () => hostDestDialog('move', p, h.name) });
+  entries.push({ label: 'Copy to…', icon: ICONS.copy, fn: () => hostDestDialog('copy', p, h.name) });
+  entries.push('-');
+  entries.push({ label: 'Delete', icon: ICONS.trash, danger: true, fn: () => hostDelete(p, h.name, h.dir) });
+  entries.push('-');
+  entries.push({ label: 'Properties', icon: ICONS.info, fn: () => hostProps(p) });
+  ctxMenu(x, y, entries);
+}
+function hostRename(p, oldName) {
+  promptModal('Rename', 'New name', oldName, async v => {
+    await api('/api/admin/host/rename', { method: 'POST', body: JSON.stringify({ path: p, name: v }) });
+    toast('Renamed');
+    renderHost();
+  });
+}
+function hostDelete(p, name, isDir) {
+  confirmModal('Delete', `Delete "${name}"${isDir ? ' and ALL its contents' : ''} from the host/drive? This cannot be undone.`, async () => {
+    const d = await api('/api/admin/host/delete', { method: 'POST', body: JSON.stringify({ paths: [p] }) });
+    toast(`Deleted ${d.deleted} item(s)${d.failed ? `, ${d.failed} failed` : ''}`, !!d.failed);
+    renderHost();
+  });
+}
+// host-fs destination picker for move/copy
+function hostDestDialog(mode, srcPath, srcName) {
+  let cur = state.hostPath ?? '/';
+  const bd = openModal(`${modalHead((mode === 'move' ? 'Move' : 'Copy') + ' "' + srcName + '"')}
+    <div class="modal-body">
+      <div class="slabel" style="margin-bottom:10px">Pick a destination folder on the host/drive:</div>
+      <div id="hd-crumbs" class="breadcrumbs" style="margin-bottom:8px"></div>
+      <div id="hd-list" style="max-height:280px;min-height:90px;overflow:auto;border:1px solid var(--border);border-radius:10px;padding:4px"></div>
+    </div>
+    <div class="modal-foot">
+      <button class="btn modal-x">Cancel</button>
+      <button class="btn btn-primary" id="hd-go">${mode === 'move' ? 'Move here' : 'Copy here'}</button>
+    </div>`);
+  const listEl = $('#hd-list', bd), crEl = $('#hd-crumbs', bd);
+  async function render() {
+    const segs = cur.split('/').filter(Boolean);
+    let acc = '';
+    crEl.innerHTML = `<span class="crumb${segs.length ? '' : ' current'}" data-p="/">/</span>` +
+      segs.map((s, i) => { acc += '/' + s; return `<span class="sep">›</span><span class="crumb${i === segs.length - 1 ? ' current' : ''}" data-p="${esc(acc)}">${esc(s)}</span>`; }).join('');
+    $$('.crumb', crEl).forEach(el => el.onclick = () => { cur = el.dataset.p; render(); });
+    listEl.innerHTML = '<div style="padding:14px;text-align:center;color:var(--muted)">Loading…</div>';
+    try {
+      const d = await api('/api/admin/host?path=' + encodeURIComponent(cur));
+      const dirs = (d.items || []).filter(x => x.dir);
+      listEl.innerHTML = dirs.length
+        ? dirs.map(x => `<div class="im-row" data-n="${esc(x.name)}" style="display:flex;align-items:center;gap:10px;padding:9px 10px;border-radius:8px;cursor:pointer;color:var(--text)"><span style="color:var(--muted);display:inline-flex">${ICONS.folder}</span><span style="font-size:13.5px">${esc(x.name)}</span></div>`).join('')
+        : '<div style="padding:14px;text-align:center;color:var(--muted);font-size:13px">No subfolders</div>';
+      $$('.im-row', listEl).forEach(el => {
+        el.onmouseenter = () => el.style.background = 'var(--hover, rgba(127,127,127,.08))';
+        el.onmouseleave = () => el.style.background = '';
+        el.onclick = () => { cur = (cur === '/' ? '' : cur) + '/' + el.dataset.n; render(); };
+      });
+    } catch (e) {
+      listEl.innerHTML = `<div style="padding:14px;text-align:center;color:var(--danger)">${esc(e.message)}</div>`;
+    }
+  }
+  $('#hd-go', bd).onclick = async () => {
+    $('#hd-go', bd).disabled = true;
+    try {
+      const d = await api('/api/admin/host/' + mode, { method: 'POST', body: JSON.stringify({ paths: [srcPath], dest: cur }) });
+      bd.close();
+      toast(`${mode === 'move' ? 'Moved' : 'Copied'} ${d.done} item(s)${d.failed ? `, ${d.failed} failed` : ''}`, !!d.failed);
+      renderHost();
+    } catch (e) {
+      toast(e.message, true);
+      $('#hd-go', bd).disabled = false;
+    }
+  };
+  render();
+}
+async function hostProps(p) {
+  try {
+    const d = await api('/api/admin/host/info?path=' + encodeURIComponent(p));
+    const row = (k, v) => `<span style="color:var(--muted)">${k}</span><span style="word-break:break-all">${v}</span>`;
+    openModal(`${modalHead('Properties')}
+      <div class="modal-body"><div style="display:grid;grid-template-columns:100px 1fr;gap:8px 14px;font-size:13.5px">
+        ${row('Name', esc(d.name))}
+        ${row('Location', esc(p))}
+        ${row('Type', d.dir ? 'Folder' : esc(d.mime_type || 'File'))}
+        ${d.dir ? (d.items !== undefined ? row('Items', d.items) : '') : row('Size', fmtSize(d.size))}
+        ${row('Modified', new Date(d.modified * 1000).toLocaleString())}
+        ${row('Mode', esc(d.mode || '—'))}
+        ${row('Writable', d.writable ? 'yes' : 'no (read-only)')}
+      </div></div>`);
+  } catch (e) { toast(e.message, true); }
 }
 // copy host/drive files & folders into CloudDrive (sources are read-only,
 // so this is an import — the host copy is left untouched)
@@ -2135,7 +2547,7 @@ async function renderHost() {
       const f = { name: h.name, is_folder: h.dir, mime_type: h.mime_type || '' };
       const viewable = !h.dir && cdFileKind({ name: h.name, mime_type: h.mime_type || '' }) !== '';
       return `<div class="file-row${h.dir ? ' hdir' : ''}" data-p="${esc(p)}" data-dir="${h.dir ? 1 : 0}"
-          data-view="${viewable ? 1 : 0}" style="grid-template-columns:34px 1fr 110px 150px 120px">
+          data-view="${viewable ? 1 : 0}" style="grid-template-columns:34px 1fr 110px 150px 140px">
         <span class="ficon">${fileIcon(f)}</span>
         <span class="fname">${esc(h.name)}${h.mount ? ' <span class="pill viewer">mount</span>' : ''}</span>
         <span class="fcell">${h.dir ? '—' : fmtSize(h.size)}</span>
@@ -2144,6 +2556,7 @@ async function renderHost() {
           ${viewable ? `<button class="icon-btn h-view" title="Preview">${ICONS.eye}</button>` : ''}
           ${h.dir ? '' : `<button class="icon-btn h-dl" title="Download">${ICONS.download}</button>`}
           <button class="icon-btn h-imp" title="Copy to CloudDrive…">${ICONS.upload}</button>
+          <button class="icon-btn h-dots" title="More actions">${ICONS.dots}</button>
         </span>
       </div>`;
     }).join('');
@@ -2174,7 +2587,7 @@ async function renderHost() {
           ${esc(rel)} <span class="slabel">${fmtSize(x.free)} free</span></button>`;
       }).join('')}</div>` : ''}
       <div class="file-table">
-        <div class="file-row head" style="grid-template-columns:34px 1fr 110px 150px 120px">
+        <div class="file-row head" style="grid-template-columns:34px 1fr 110px 150px 140px">
           <span></span><span>Name</span><span>Size</span><span>Modified</span><span></span></div>
         ${rows || `<div class="empty-state" style="padding:40px 20px"><h3>Empty directory</h3></div>`}
       </div>
@@ -2204,6 +2617,13 @@ async function renderHost() {
     $$('.file-row[data-p]', c).forEach(row => {
       const p = row.dataset.p;
       const h = d.items.find(x => (d.path === '/' ? '' : d.path) + '/' + x.name === p);
+      row.oncontextmenu = e => { e.preventDefault(); hostCtxMenu(e.clientX, e.clientY, h, p, lbList); };
+      const dots = $('.h-dots', row);
+      dots.onclick = e => {
+        e.stopPropagation();
+        const r = dots.getBoundingClientRect();
+        hostCtxMenu(r.left, r.bottom + 4, h, p, lbList);
+      };
       if (row.dataset.dir === '1') {
         row.style.cursor = 'pointer';
         row.onclick = () => { state.hostPath = p; renderHost(); };

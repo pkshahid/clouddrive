@@ -35,6 +35,16 @@
 .share-item .z { color: var(--muted); font-size: 12px; }
 .center-msg { text-align: center; padding: 60px 20px; color: var(--muted); }
 .center-msg h2 { color: var(--text); margin-bottom: 8px; }
+.back-link { color: var(--accent); text-decoration: none; font-size: 13px;
+  display: inline-block; margin-bottom: 8px; }
+.back-link:hover { text-decoration: underline; }
+.prot-note { font-size: 12px; color: var(--muted); border: 1px dashed var(--border);
+  border-radius: 8px; padding: 7px 12px; margin-bottom: 14px; display: inline-block; }
+/* restricted (view-only) link deterrence */
+body.protected, body.protected * { user-select: none; -webkit-user-select: none;
+  -webkit-touch-callout: none; }
+body.protected img, body.protected video, body.protected audio { -webkit-user-drag: none; }
+@media print { body.protected { display: none !important; } }
 @media (max-width: 640px) {
   .share-top { padding: 12px 14px; font-size: 15px; }
   .share-body { padding: 18px 10px; align-items: flex-start; }

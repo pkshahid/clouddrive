@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"time"
 )
 
 // GET /api/files/{id}/shares
@@ -81,15 +82,28 @@ func (s *Server) handleUpdateShare(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var in struct {
-		Permission string `json:"permission"`
+		Permission string  `json:"permission"`
+		Password   *string `json:"password"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
 		writeErr(w, 400, "bad request")
 		return
 	}
-	if err := s.store.UpdateSharePerm(id, in.Permission); err != nil {
-		writeErr(w, 400, err.Error())
-		return
+	if in.Password != nil {
+		if sh.GranteeID != 0 {
+			writeErr(w, 400, "passwords only apply to shared spaces")
+			return
+		}
+		if err := s.store.SetSharePassword(id, *in.Password); err != nil {
+			writeErr(w, 400, err.Error())
+			return
+		}
+	}
+	if in.Permission != "" {
+		if err := s.store.UpdateSharePerm(id, in.Permission); err != nil {
+			writeErr(w, 400, err.Error())
+			return
+		}
 	}
 	writeJSON(w, 200, map[string]bool{"ok": true})
 }
@@ -271,6 +285,12 @@ func (s *Server) handlePublicDownload(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 404, "link invalid or expired")
 		return
 	}
+	// restricted links are view-only: attachment downloads are denied, bytes
+	// only leave as inline previews (?inline=1)
+	if l.Permission == "restricted" && r.URL.Query().Get("inline") != "1" {
+		writeErr(w, 403, "downloads are disabled for this link")
+		return
+	}
 	f, err := s.store.GetFile(l.FileID)
 	if err != nil {
 		writeErr(w, 404, "file not found")
@@ -345,8 +365,16 @@ func (s *Server) handlePublicStream(w http.ResponseWriter, r *http.Request) {
 	s.serveStream(w, r, target)
 }
 
+// public-upload rate limit: 120 uploads per IP per hour — anonymous editor
+// links are writeable, so without a cap they'd be an abuse vector.
+var pubUploadLimiter = newRateLimiter(120, time.Hour)
+
 // POST /api/public/{token}/upload — editor links on folders accept uploads
 func (s *Server) handlePublicUpload(w http.ResponseWriter, r *http.Request) {
+	if !pubUploadLimiter.allow(clientIP(r)) {
+		writeErr(w, 429, "too many uploads, try later")
+		return
+	}
 	l, err := s.store.GetLinkByToken(r.PathValue("token"))
 	if err != nil {
 		writeErr(w, 404, "link invalid or expired")

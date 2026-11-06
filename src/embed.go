@@ -7,6 +7,7 @@ package main
 // targets a video inside a shared folder. ?autoplay=1 autoplays muted.
 
 import (
+	"encoding/json"
 	"html"
 	"net/http"
 	"path/filepath"
@@ -80,6 +81,7 @@ func (s *Server) handleEmbed(w http.ResponseWriter, r *http.Request) {
 		stream += "?file=" + strconv.FormatInt(target.ID, 10)
 	}
 	pageURL := "/s/" + l.Token
+	watchURL := "/api/public/" + l.Token + "/watch"
 	autoplay := r.URL.Query().Get("autoplay") == "1"
 	autoAttr := ""
 	if autoplay {
@@ -111,6 +113,28 @@ body:hover .bar,body:not(.played) .bar{opacity:1}
 <script>
 const v=document.getElementById('v'),base=v.src;
 v.addEventListener('play',()=>document.body.classList.add('played'),{once:true});
+/* if the browser can't demux the container (mkv outside Chromium),
+   retry once through the server-side transcode */
+v.addEventListener('error',()=>{
+  if(v.dataset.tfb)return;v.dataset.tfb='1';
+  v.src=base+(base.includes('?')?'&':'?')+'transcode=1';v.play().catch(()=>{});
+});
+/* watch analytics: heartbeat every 15s while playing + on unload */
+const sid=(crypto.randomUUID?crypto.randomUUID():Date.now().toString(36)+Math.random().toString(36).slice(2));
+const wurl="` + watchURL + `";
+let lastBeat=0;
+function beat(beacon){
+  if(v.paused||v.ended||v.readyState<2){lastBeat=0;return;}
+  const now=Date.now();
+  const delta=lastBeat?Math.min(30,(now-lastBeat)/1000):1;
+  lastBeat=now;
+  const body=JSON.stringify({session:sid,file:` + strconv.FormatInt(target.ID, 10) + `,
+    position:v.currentTime||0,duration:v.duration||0,delta});
+  if(beacon){navigator.sendBeacon(wurl,new Blob([body],{type:'application/json'}));return;}
+  fetch(wurl,{method:'POST',body,keepalive:true}).catch(()=>{});
+}
+setInterval(beat,15000);
+addEventListener('pagehide',()=>beat(true));
 /* live ffmpeg pipes can't range-seek — reload with ?start=<sec> instead */
 fetch(base,{method:'HEAD'}).then(h=>{
   if(h.headers.get('Accept-Ranges'))return;
@@ -129,4 +153,83 @@ fetch(base,{method:'HEAD'}).then(h=>{
 	}() + `
 </script></body></html>`
 	w.Write([]byte(page))
+}
+
+// POST /api/public/{token}/watch {session, file, position, duration, delta}
+// — heartbeat from the embed player; aggregates watch time per viewer session.
+// Public (sendBeacon-safe): validates only that the link is live and the file
+// belongs to it; payloads are clamped so fake beats can't inflate stats.
+func (s *Server) handlePublicWatch(w http.ResponseWriter, r *http.Request) {
+	l, err := s.store.GetLinkByToken(r.PathValue("token"))
+	if err != nil {
+		writeErr(w, 404, "link not found")
+		return
+	}
+	var in struct {
+		Session  string  `json:"session"`
+		File     int64   `json:"file"`
+		Position float64 `json:"position"`
+		Duration float64 `json:"duration"`
+		Delta    float64 `json:"delta"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
+		writeErr(w, 400, "bad request")
+		return
+	}
+	in.Session = strings.TrimSpace(in.Session)
+	if len(in.Session) == 0 || len(in.Session) > 64 {
+		writeErr(w, 400, "bad session")
+		return
+	}
+	fileID := l.FileID
+	if in.File != 0 && in.File != l.FileID {
+		// folder link: the child must live inside the shared folder
+		root, err := s.store.GetFile(l.FileID)
+		if err != nil || !root.IsFolder {
+			writeErr(w, 400, "file is not part of this link")
+			return
+		}
+		if ok, _ := s.store.isDescendant(l.FileID, in.File); !ok {
+			writeErr(w, 400, "file is not part of this link")
+			return
+		}
+		fileID = in.File
+	}
+	// clamp: a beat can claim at most 30 s of playback per call
+	if in.Delta < 0 {
+		in.Delta = 0
+	}
+	if in.Delta > 30 {
+		in.Delta = 30
+	}
+	if in.Position < 0 {
+		in.Position = 0
+	}
+	if in.Duration < 0 {
+		in.Duration = 0
+	}
+	s.store.RecordWatch(l.ID, fileID, in.Session, in.Delta, in.Position, in.Duration)
+	w.WriteHeader(204)
+}
+
+// GET /api/links/{id}/watch — owner view: per-file watch analytics for a link.
+func (s *Server) handleLinkWatch(w http.ResponseWriter, r *http.Request) {
+	u := userFrom(r)
+	id, _ := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	l, err := s.store.GetLink(id)
+	if err != nil {
+		writeErr(w, 404, "link not found")
+		return
+	}
+	perm, _ := s.store.AccessFor(l.FileID, u)
+	if perm != "owner" {
+		writeErr(w, 403, "only the owner can view link stats")
+		return
+	}
+	stats, err := s.store.LinkWatchStats(id)
+	if err != nil {
+		writeErr(w, 500, "failed")
+		return
+	}
+	writeJSON(w, 200, map[string]any{"items": stats})
 }

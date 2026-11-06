@@ -29,7 +29,7 @@ const _PV_MD_EXTS = new Set(['md', 'markdown', 'mdown', 'mkd', 'mdx']);
 const _PV_SHEET_EXTS = new Set(['xlsx', 'xls', 'xlsb', 'xlsm', 'ods', 'csv', 'tsv']);
 // containers browsers play natively; anything else is piped through ffmpeg on
 // the server and can't range-seek — we reload with ?start=<sec> instead
-const _PV_NATIVE_VID = new Set(['mp4', 'm4v', 'mov', 'webm', 'ogv', 'ogg']);
+const _PV_NATIVE_VID = new Set(['mp4', 'm4v', 'mov', 'webm', 'ogv', 'ogg', 'mkv']);
 // ext fallbacks for files whose mime is missing/unknown (host listings only
 // map common types) — 'ts' intentionally included: transport streams are
 // what these classifiers meet in practice (Go/Chrome map .ts→video/MP2T too)
@@ -110,8 +110,22 @@ async function cdPreviewInto(el, f, src, dl, stream) {
       // if unmuted autoplay is blocked the video would sit on its first
       // frame looking like a static thumbnail — retry muted so it plays
       const vid = el.firstChild;
-      vid.play?.().catch(() => { vid.muted = true; vid.play().catch(() => {}); });
-      if (stream && !_PV_NATIVE_VID.has(_pvExt(f))) {
+      const tryPlay = v => v.play?.().catch(() => { v.muted = true; v.play().catch(() => {}); });
+      tryPlay(vid);
+      if (stream && _PV_NATIVE_VID.has(_pvExt(f))) {
+        // raw container — if the browser can't demux it (mkv outside
+        // Chromium), retry once through the server-side transcode
+        vid.addEventListener('error', () => {
+          if (vid.dataset.tfb) return;
+          vid.dataset.tfb = '1';
+          const ts = `${vsrc}${vsrc.includes('?') ? '&' : '?'}transcode=1`;
+          vid.src = ts;
+          tryPlay(vid);
+          fetch(ts, { method: 'HEAD' }).then(h => {
+            if (!h.headers.get('Accept-Ranges')) _pvPipedSeek(vid, ts);
+          }).catch(() => _pvPipedSeek(vid, ts));
+        });
+      } else if (stream) {
         // only shim seeks for live ffmpeg pipes — cached transcodes and
         // native files serve real byte ranges
         fetch(vsrc, { method: 'HEAD' }).then(h => {

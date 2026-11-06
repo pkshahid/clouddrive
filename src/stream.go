@@ -28,6 +28,10 @@ import (
 var nativeVideoExts = map[string]bool{
 	".mp4": true, ".m4v": true, ".mov": true,
 	".webm": true, ".ogv": true, ".ogg": true,
+	// mkv is the same EBML family as webm — Chromium demuxes it natively,
+	// so range-served bytes get instant load + true seeking. Players that
+	// can't demux it retry with ?transcode=1 (handled below).
+	".mkv": true,
 }
 
 var (
@@ -124,8 +128,10 @@ func streamStartParam(r *http.Request) float64 {
 // native containers, or a live ffmpeg remux/transcode to fragmented MP4.
 func (s *Server) serveStream(w http.ResponseWriter, r *http.Request, f *FileItem) {
 	ext := strings.ToLower(filepath.Ext(f.Name))
-	if nativeVideoExts[ext] || strings.HasPrefix(f.MimeType, "video/mp4") ||
-		strings.HasPrefix(f.MimeType, "video/webm") || ffmpegAvailable() == "" {
+	native := nativeVideoExts[ext] || strings.HasPrefix(f.MimeType, "video/mp4") ||
+		strings.HasPrefix(f.MimeType, "video/webm") ||
+		strings.HasPrefix(f.MimeType, "video/x-matroska") || ffmpegAvailable() == ""
+	if native && r.URL.Query().Get("transcode") == "" {
 		// native format (or no ffmpeg installed) — plain range-served bytes
 		s.serveFileContent(w, r, f, true)
 		return
@@ -260,25 +266,28 @@ func (j *streamJob) run() {
 		"-movflags", "frag_keyframe+empty_moov+default_base_moof",
 		"-frag_duration", "1000000", j.tmp)
 
+	ffmpeg := ffmpegAvailable()
+	if ffmpeg == "" {
+		j.failed = true
+		return
+	}
 	streamSem <- struct{}{}
 	defer func() { <-streamSem }()
 
 	var errBuf bytes.Buffer
-	cmd := exec.CommandContext(ctx, ffmpegPath, args...)
+	cmd := exec.CommandContext(ctx, ffmpeg, args...)
 	cmd.Stderr = &errBuf
 	if err := cmd.Run(); err != nil {
 		os.Remove(j.tmp)
 		j.failed = true
-		if errBuf.Len() > 0 {
-			log.Printf("ffmpeg encode %s: %v: %s", j.stem, err, strings.TrimSpace(errBuf.String()))
-		}
+		log.Printf("ffmpeg encode %s: %v: %s", j.stem, err, strings.TrimSpace(errBuf.String()))
 		return
 	}
 
 	// Stage 2: faststart remux → seekable by byte range. Cheap (stream copy).
 	stage2 := j.fin + ".stage2"
 	var errBuf2 bytes.Buffer
-	cmd2 := exec.CommandContext(ctx, ffmpegPath, "-hide_banner", "-loglevel", "error", "-y",
+	cmd2 := exec.CommandContext(ctx, ffmpeg, "-hide_banner", "-loglevel", "error", "-y",
 		"-i", j.tmp, "-c", "copy", "-movflags", "+faststart", stage2)
 	cmd2.Stderr = &errBuf2
 	if err := cmd2.Run(); err == nil && ctx.Err() == nil {
@@ -329,8 +338,9 @@ func (s *Server) serveGrowing(w http.ResponseWriter, r *http.Request, j *streamJ
 		if fi, err := os.Stat(j.tmp); err == nil {
 			avail = fi.Size()
 		}
-		if wantStart < 0 {
-			// linear tail-follow — one open stream until EOF
+		if wantStart <= 0 && wantEnd < 0 {
+			// no Range or open-ended "bytes=0-" (what <video> sends first) —
+			// one open stream until EOF; a 200 body is always valid here
 			if j.tailFollow(w, r, 0) {
 				return
 			}
@@ -429,6 +439,11 @@ func (j *streamJob) tailFollow(w http.ResponseWriter, r *http.Request, off int64
 // pipeFFmpeg runs a live ffmpeg → http pipe for ?start= time-seeks.
 // Not file-backed — these requests bypass the cache entirely.
 func (s *Server) pipeFFmpeg(w http.ResponseWriter, r *http.Request, path string, start float64) {
+	ffmpeg := ffmpegAvailable()
+	if ffmpeg == "" {
+		writeErr(w, 500, "ffmpeg not available")
+		return
+	}
 	vcopy, acopy := probeCodecs(path)
 	args := []string{"-hide_banner", "-loglevel", "error",
 		"-ss", fmt.Sprintf("%.3f", start), "-i", path}

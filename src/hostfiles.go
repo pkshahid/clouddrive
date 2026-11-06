@@ -16,9 +16,11 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 )
 
@@ -148,6 +150,13 @@ func (s *Server) serveHostFile(w http.ResponseWriter, r *http.Request, download 
 		writeErr(w, 400, "not a file")
 		return
 	}
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	// host files are rendered in-browser on the app origin — sandbox
+	// scriptable types so a hostile host file can't run under the session
+	switch strings.ToLower(filepath.Ext(fi.Name())) {
+	case ".html", ".htm", ".svg", ".xhtml", ".xml":
+		w.Header().Set("Content-Security-Policy", "sandbox")
+	}
 	if download {
 		w.Header().Set("Content-Disposition", "attachment; filename*=UTF-8''"+sanitizeName(fi.Name()))
 	}
@@ -174,8 +183,9 @@ func (s *Server) handleHostStream(w http.ResponseWriter, r *http.Request) {
 	}
 	ext := strings.ToLower(filepath.Ext(fi.Name()))
 	mt := mime.TypeByExtension(ext)
-	if nativeVideoExts[ext] || strings.HasPrefix(mt, "video/mp4") ||
-		strings.HasPrefix(mt, "video/webm") || ffmpegAvailable() == "" {
+	if (nativeVideoExts[ext] || strings.HasPrefix(mt, "video/mp4") ||
+		strings.HasPrefix(mt, "video/webm") || ffmpegAvailable() == "") &&
+		r.URL.Query().Get("transcode") == "" {
 		s.serveHostFile(w, r, false)
 		return
 	}
@@ -465,4 +475,236 @@ func (s *Server) handleHostImportCancel(w http.ResponseWriter, r *http.Request) 
 	}
 	v.(*hostImportJob).cancel()
 	writeJSON(w, 200, map[string]bool{"ok": true})
+}
+
+// --- host file operations (superadmin) ---
+// Write ops resolve through resolveHost like reads, so paths stay under
+// /host or /drives and can't escape via ".." or symlinks. Mount roots
+// ("/", "/drives/<dev>") are protected from rename/delete/move.
+
+func resolveHostWrite(p string) (string, error) {
+	full, err := resolveHost(p)
+	if err != nil {
+		return "", err
+	}
+	clean := filepath.Clean("/" + p)
+	if clean == "/" || clean == "/drives" || devMountRootRe.MatchString(clean) {
+		return "", errors.New("cannot modify a mount root")
+	}
+	return full, nil
+}
+
+var devMountRootRe = regexp.MustCompile(`^/drives/[^/]+$`)
+
+// copyHostTree recursively copies a host file or directory into dstDir.
+func copyHostTree(src, dstDir string) error {
+	fi, err := os.Stat(src)
+	if err != nil {
+		return err
+	}
+	dst := filepath.Join(dstDir, fi.Name())
+	if !fi.IsDir() {
+		in, err := os.Open(src)
+		if err != nil {
+			return err
+		}
+		defer in.Close()
+		out, err := os.OpenFile(dst, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, fi.Mode().Perm())
+		if err != nil {
+			return err
+		}
+		_, err = io.Copy(out, in)
+		cerr := out.Close()
+		if err != nil {
+			return err
+		}
+		return cerr
+	}
+	if err := os.MkdirAll(dst, fi.Mode().Perm()); err != nil {
+		return err
+	}
+	kids, err := os.ReadDir(src)
+	if err != nil {
+		return err
+	}
+	for _, k := range kids {
+		if k.Type()&os.ModeSymlink != 0 {
+			continue // never follow symlinks
+		}
+		if err := copyHostTree(filepath.Join(src, k.Name()), dst); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// moveHostEntry renames src into dstDir, falling back to copy+remove
+// when the destination is on a different filesystem (EXDEV).
+func moveHostEntry(src, dstDir string) error {
+	name := filepath.Base(src)
+	if err := os.Rename(src, filepath.Join(dstDir, name)); err == nil {
+		return nil
+	} else if !errors.Is(err, syscall.EXDEV) {
+		return err
+	}
+	if err := copyHostTree(src, dstDir); err != nil {
+		return err
+	}
+	return os.RemoveAll(src)
+}
+
+// POST /api/admin/host/rename {path, name}
+func (s *Server) handleHostRename(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Path string `json:"path"`
+		Name string `json:"name"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
+		writeErr(w, 400, "bad request")
+		return
+	}
+	name := filepath.Base(strings.TrimSpace(in.Name))
+	if name == "" || name == "." || name == ".." || strings.ContainsRune(name, '/') {
+		writeErr(w, 400, "bad name")
+		return
+	}
+	full, err := resolveHostWrite(in.Path)
+	if err != nil {
+		writeErr(w, 403, err.Error())
+		return
+	}
+	if err := os.Rename(full, filepath.Join(filepath.Dir(full), name)); err != nil {
+		writeErr(w, 500, "rename failed: "+err.Error())
+		return
+	}
+	writeJSON(w, 200, map[string]bool{"ok": true})
+}
+
+// POST /api/admin/host/delete {paths:[]}
+func (s *Server) handleHostDelete(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Paths []string `json:"paths"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&in); err != nil || len(in.Paths) == 0 {
+		writeErr(w, 400, "bad request")
+		return
+	}
+	var deleted int
+	var failures []string
+	for _, p := range in.Paths {
+		full, err := resolveHostWrite(p)
+		if err != nil {
+			failures = append(failures, p+": "+err.Error())
+			continue
+		}
+		if err := os.RemoveAll(full); err != nil {
+			failures = append(failures, p+": "+err.Error())
+			continue
+		}
+		deleted++
+	}
+	writeJSON(w, 200, map[string]any{"deleted": deleted, "failed": len(failures), "errors": failures})
+}
+
+// POST /api/admin/host/move {paths:[], dest} — moves items into dest dir
+func (s *Server) handleHostMove(w http.ResponseWriter, r *http.Request) {
+	s.handleHostTransfer(w, r, true)
+}
+
+// POST /api/admin/host/copy {paths:[], dest} — copies items into dest dir
+func (s *Server) handleHostCopy(w http.ResponseWriter, r *http.Request) {
+	s.handleHostTransfer(w, r, false)
+}
+
+func (s *Server) handleHostTransfer(w http.ResponseWriter, r *http.Request, move bool) {
+	var in struct {
+		Paths []string `json:"paths"`
+		Dest  string   `json:"dest"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&in); err != nil || len(in.Paths) == 0 {
+		writeErr(w, 400, "bad request")
+		return
+	}
+	dstDir, err := resolveHost(in.Dest)
+	if err != nil {
+		writeErr(w, 403, err.Error())
+		return
+	}
+	if fi, err := os.Stat(dstDir); err != nil || !fi.IsDir() {
+		writeErr(w, 404, "destination is not a directory")
+		return
+	}
+	var done int
+	var failures []string
+	dstDirReal, _ := filepath.EvalSymlinks(dstDir)
+	for _, p := range in.Paths {
+		full, err := resolveHostWrite(p)
+		if err != nil {
+			failures = append(failures, p+": "+err.Error())
+			continue
+		}
+		if _, err := os.Stat(full); err != nil {
+			failures = append(failures, p+": not found")
+			continue
+		}
+		// never move/copy a directory into itself or a descendant
+		srcReal, _ := filepath.EvalSymlinks(full)
+		if srcReal != "" && (srcReal == dstDirReal || strings.HasPrefix(dstDirReal, srcReal+string(filepath.Separator))) {
+			failures = append(failures, p+": cannot move a folder into itself")
+			continue
+		}
+		if strings.HasPrefix(full, dstDirReal+string(filepath.Separator)) && !move {
+			failures = append(failures, p+": already inside destination")
+			continue
+		}
+		op := copyHostTree
+		if move {
+			op = moveHostEntry
+		}
+		if err := op(full, dstDir); err != nil {
+			failures = append(failures, p+": "+err.Error())
+			continue
+		}
+		done++
+	}
+	writeJSON(w, 200, map[string]any{"done": done, "failed": len(failures), "errors": failures})
+}
+
+// GET /api/admin/host/info?path= — stat details for the Properties dialog
+func (s *Server) handleHostInfo(w http.ResponseWriter, r *http.Request) {
+	full, err := resolveHost(r.URL.Query().Get("path"))
+	if err != nil {
+		writeErr(w, 403, err.Error())
+		return
+	}
+	fi, err := os.Stat(full)
+	if err != nil {
+		writeErr(w, 404, "not found")
+		return
+	}
+	// writability probe: try opening a file for append / creating a temp
+	// file in a dir — authoritative even for read-only mounts
+	writable := false
+	if fi.IsDir() {
+		if tmp, err := os.CreateTemp(full, ".cd-probe"); err == nil {
+			tmp.Close()
+			os.Remove(tmp.Name())
+			writable = true
+		}
+	} else if f, err := os.OpenFile(full, os.O_WRONLY|os.O_APPEND, 0); err == nil {
+		f.Close()
+		writable = true
+	}
+	out := map[string]any{
+		"name": fi.Name(), "dir": fi.IsDir(), "size": fi.Size(),
+		"modified": fi.ModTime().Unix(), "mode": fi.Mode().String(),
+		"writable": writable,
+	}
+	out["mime_type"] = mime.TypeByExtension(strings.ToLower(filepath.Ext(fi.Name())))
+	if fi.IsDir() {
+		if kids, err := os.ReadDir(full); err == nil {
+			out["items"] = len(kids)
+		}
+	}
+	writeJSON(w, 200, out)
 }

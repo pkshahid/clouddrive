@@ -203,9 +203,11 @@ func probeFSType(devNode string) string {
 	return strings.TrimSpace(string(out))
 }
 
-// mountRO mounts devNode read-only via the mount(2) syscall — no helper
-// processes, so the app's own file capabilities are enough.
-func mountRO(devNode, target string) error {
+// mountDev mounts devNode via the mount(2) syscall — no helper processes,
+// so the app's own file capabilities are enough. Tries read-write first
+// (rename/move/delete support), falling back to read-only for inherently
+// ro filesystems (udf, isofs) or ro-block devices. Returns readOnly.
+func mountDev(devNode, target string) (bool, error) {
 	types := []string{probeFSType(devNode)}
 	// fstype aliases + fallbacks when blkid draws a blank
 	switch types[0] {
@@ -219,17 +221,21 @@ func mountRO(devNode, target string) error {
 		if t == "" {
 			continue
 		}
-		if err := syscall.Mount(devNode, target, t, syscall.MS_RDONLY, ""); err == nil {
-			return nil
+		if err := syscall.Mount(devNode, target, t, 0, ""); err == nil {
+			return false, nil
 		} else {
 			lastErr = err
 		}
+		if err := syscall.Mount(devNode, target, t, syscall.MS_RDONLY, ""); err == nil {
+			return true, nil
+		}
 	}
-	return lastErr
+	return true, lastErr
 }
 
-// POST /api/admin/host/drives/mount {name} → mounts the device read-only
-// at /drives/<name> (container-local; the host's mount table is untouched)
+// POST /api/admin/host/drives/mount {name} → mounts the device at
+// /drives/<name> — read-write when the filesystem allows it, read-only
+// otherwise (container-local; the host's mount table is untouched)
 func (s *Server) handleHostDriveMount(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		Name string `json:"name"`
@@ -272,13 +278,14 @@ func (s *Server) handleHostDriveMount(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if err := mountRO(devNode, target); err != nil {
+	ro, err := mountDev(devNode, target)
+	if err != nil {
 		os.Remove(target)
 		writeErr(w, 500, "mount failed: "+err.Error()+
 			" (needs SYS_ADMIN + block-device access — see AGENTS.md)")
 		return
 	}
-	writeJSON(w, 200, map[string]any{"mount_path": target})
+	writeJSON(w, 200, map[string]any{"mount_path": target, "read_only": ro})
 }
 
 // POST /api/admin/host/drives/unmount {name}
