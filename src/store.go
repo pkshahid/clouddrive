@@ -193,26 +193,40 @@ type CDNObject struct {
 	MimeType    string    `json:"mime_type"`
 	Size        int64     `json:"size"`
 	StoragePath string    `json:"-"`
+	FolderID    *int64    `json:"folder_id"`
 	URL         string    `json:"url,omitempty"`
 	CreatedAt   time.Time `json:"created_at"`
 }
 
-func (s *Store) CreateCDNObject(ownerID int64, key, name, mime string, size int64, storagePath string) (*CDNObject, error) {
+const cdnObjCols = `id, owner_id, obj_key, name, mime_type, size, storage_path, folder_id, created_at`
+
+func scanCDNObject(row interface{ Scan(...any) error }, o *CDNObject) error {
+	return row.Scan(&o.ID, &o.OwnerID, &o.Key, &o.Name, &o.MimeType, &o.Size, &o.StoragePath, &o.FolderID, &o.CreatedAt)
+}
+
+func (s *Store) CreateCDNObject(ownerID int64, folderID *int64, key, name, mime string, size int64, storagePath string) (*CDNObject, error) {
 	var o CDNObject
-	err := s.db.QueryRow(`INSERT INTO cdn_objects (owner_id, obj_key, name, mime_type, size, storage_path)
-		VALUES ($1,$2,$3,$4,$5,$6)
-		RETURNING id, owner_id, obj_key, name, mime_type, size, storage_path, created_at`,
-		ownerID, key, name, mime, size, storagePath).
-		Scan(&o.ID, &o.OwnerID, &o.Key, &o.Name, &o.MimeType, &o.Size, &o.StoragePath, &o.CreatedAt)
+	err := scanCDNObject(s.db.QueryRow(`INSERT INTO cdn_objects (owner_id, folder_id, obj_key, name, mime_type, size, storage_path)
+		VALUES ($1,$2,$3,$4,$5,$6,$7)
+		RETURNING `+cdnObjCols,
+		ownerID, folderID, key, name, mime, size, storagePath), &o)
 	if err != nil {
 		return nil, err
 	}
 	return &o, nil
 }
 
-func (s *Store) ListCDNObjects(ownerID int64) ([]CDNObject, error) {
-	rows, err := s.db.Query(`SELECT id, owner_id, obj_key, name, mime_type, size, storage_path, created_at
-		FROM cdn_objects WHERE owner_id=$1 ORDER BY created_at DESC`, ownerID)
+// CDNKeyExists reports whether an object key is already taken.
+func (s *Store) CDNKeyExists(key string) bool {
+	var one int
+	return s.db.QueryRow(`SELECT 1 FROM cdn_objects WHERE obj_key=$1`, key).Scan(&one) == nil
+}
+
+// ListCDNObjects lists an owner's objects directly inside folderID (nil = root).
+func (s *Store) ListCDNObjects(ownerID int64, folderID *int64) ([]CDNObject, error) {
+	rows, err := s.db.Query(`SELECT `+cdnObjCols+`
+		FROM cdn_objects WHERE owner_id=$1 AND folder_id IS NOT DISTINCT FROM $2
+		ORDER BY created_at DESC`, ownerID, folderID)
 	if err != nil {
 		return nil, err
 	}
@@ -220,7 +234,7 @@ func (s *Store) ListCDNObjects(ownerID int64) ([]CDNObject, error) {
 	var out []CDNObject
 	for rows.Next() {
 		var o CDNObject
-		if err := rows.Scan(&o.ID, &o.OwnerID, &o.Key, &o.Name, &o.MimeType, &o.Size, &o.StoragePath, &o.CreatedAt); err != nil {
+		if err := scanCDNObject(rows, &o); err != nil {
 			return nil, err
 		}
 		out = append(out, o)
@@ -230,23 +244,145 @@ func (s *Store) ListCDNObjects(ownerID int64) ([]CDNObject, error) {
 
 func (s *Store) GetCDNObjectByKey(key string) (*CDNObject, error) {
 	var o CDNObject
-	err := s.db.QueryRow(`SELECT id, owner_id, obj_key, name, mime_type, size, storage_path, created_at
-		FROM cdn_objects WHERE obj_key=$1`, key).
-		Scan(&o.ID, &o.OwnerID, &o.Key, &o.Name, &o.MimeType, &o.Size, &o.StoragePath, &o.CreatedAt)
+	err := scanCDNObject(s.db.QueryRow(`SELECT `+cdnObjCols+` FROM cdn_objects WHERE obj_key=$1`, key), &o)
 	return &o, err
 }
 
 func (s *Store) GetCDNObject(id int64) (*CDNObject, error) {
 	var o CDNObject
-	err := s.db.QueryRow(`SELECT id, owner_id, obj_key, name, mime_type, size, storage_path, created_at
-		FROM cdn_objects WHERE id=$1`, id).
-		Scan(&o.ID, &o.OwnerID, &o.Key, &o.Name, &o.MimeType, &o.Size, &o.StoragePath, &o.CreatedAt)
+	err := scanCDNObject(s.db.QueryRow(`SELECT `+cdnObjCols+` FROM cdn_objects WHERE id=$1`, id), &o)
 	return &o, err
 }
 
 func (s *Store) DeleteCDNObject(id int64) error {
 	_, err := s.db.Exec(`DELETE FROM cdn_objects WHERE id=$1`, id)
 	return err
+}
+
+// CDN folders are URL path prefixes: a top-level folder's prefix is
+// "<rand8>/<slug>", a subfolder's is "<parent prefix>/<slug>". Objects inside
+// get key "<prefix>/<safe filename>", so a folder's URL + filename is the
+// object URL.
+type CDNFolder struct {
+	ID        int64     `json:"id"`
+	OwnerID   int64     `json:"owner_id"`
+	ParentID  *int64    `json:"parent_id"`
+	Name      string    `json:"name"`
+	Prefix    string    `json:"prefix"`
+	URL       string    `json:"url,omitempty"`
+	Items     int64     `json:"items"`
+	CreatedAt time.Time `json:"created_at"`
+}
+
+const cdnFolderCols = `id, owner_id, parent_id, name, prefix, created_at`
+
+func scanCDNFolder(row interface{ Scan(...any) error }, f *CDNFolder) error {
+	return row.Scan(&f.ID, &f.OwnerID, &f.ParentID, &f.Name, &f.Prefix, &f.CreatedAt)
+}
+
+func (s *Store) CreateCDNFolder(ownerID int64, parentID *int64, name, prefix string) (*CDNFolder, error) {
+	var f CDNFolder
+	err := scanCDNFolder(s.db.QueryRow(`INSERT INTO cdn_folders (owner_id, parent_id, name, prefix)
+		VALUES ($1,$2,$3,$4) RETURNING `+cdnFolderCols, ownerID, parentID, name, prefix), &f)
+	if err != nil {
+		return nil, err
+	}
+	return &f, nil
+}
+
+func (s *Store) GetCDNFolder(id int64) (*CDNFolder, error) {
+	var f CDNFolder
+	err := scanCDNFolder(s.db.QueryRow(`SELECT `+cdnFolderCols+` FROM cdn_folders WHERE id=$1`, id), &f)
+	return &f, err
+}
+
+// CDNFolderPrefixExists reports whether a folder prefix is already taken.
+func (s *Store) CDNFolderPrefixExists(prefix string) bool {
+	var one int
+	return s.db.QueryRow(`SELECT 1 FROM cdn_folders WHERE prefix=$1`, prefix).Scan(&one) == nil
+}
+
+// ListCDNFolders lists an owner's folders directly inside parentID (nil = root),
+// each annotated with its direct child count (objects + subfolders).
+func (s *Store) ListCDNFolders(ownerID int64, parentID *int64) ([]CDNFolder, error) {
+	rows, err := s.db.Query(`SELECT f.id, f.owner_id, f.parent_id, f.name, f.prefix, f.created_at,
+		(SELECT count(*) FROM cdn_objects o WHERE o.folder_id=f.id) +
+		(SELECT count(*) FROM cdn_folders c WHERE c.parent_id=f.id)
+		FROM cdn_folders f WHERE f.owner_id=$1 AND f.parent_id IS NOT DISTINCT FROM $2
+		ORDER BY lower(f.name)`, ownerID, parentID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []CDNFolder
+	for rows.Next() {
+		var f CDNFolder
+		if err := rows.Scan(&f.ID, &f.OwnerID, &f.ParentID, &f.Name, &f.Prefix, &f.CreatedAt, &f.Items); err != nil {
+			return nil, err
+		}
+		out = append(out, f)
+	}
+	return out, rows.Err()
+}
+
+// CDNFolderPath returns the chain root → id (inclusive) for breadcrumbs.
+func (s *Store) CDNFolderPath(id int64) ([]CDNFolder, error) {
+	rows, err := s.db.Query(`WITH RECURSIVE up AS (
+			SELECT `+cdnFolderCols+`, 0 AS depth FROM cdn_folders WHERE id=$1
+			UNION ALL
+			SELECT f.id, f.owner_id, f.parent_id, f.name, f.prefix, f.created_at, up.depth+1
+			FROM cdn_folders f JOIN up ON f.id = up.parent_id)
+		SELECT `+cdnFolderCols+` FROM up ORDER BY depth DESC`, id)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []CDNFolder
+	for rows.Next() {
+		var f CDNFolder
+		if err := scanCDNFolder(rows, &f); err != nil {
+			return nil, err
+		}
+		out = append(out, f)
+	}
+	return out, rows.Err()
+}
+
+// DeleteCDNFolder removes a folder subtree (objects cascade) and returns the
+// blob storage paths that were orphaned so the caller can unlink them.
+func (s *Store) DeleteCDNFolder(id int64) ([]string, error) {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	rows, err := tx.Query(`WITH RECURSIVE sub AS (
+			SELECT id FROM cdn_folders WHERE id=$1
+			UNION ALL
+			SELECT f.id FROM cdn_folders f JOIN sub ON f.parent_id = sub.id)
+		SELECT storage_path FROM cdn_objects WHERE folder_id IN (SELECT id FROM sub)`, id)
+	if err != nil {
+		return nil, err
+	}
+	var paths []string
+	for rows.Next() {
+		var p string
+		if err := rows.Scan(&p); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		if p != "" {
+			paths = append(paths, p)
+		}
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if _, err := tx.Exec(`DELETE FROM cdn_folders WHERE id=$1`, id); err != nil {
+		return nil, err
+	}
+	return paths, tx.Commit()
 }
 
 // ---------- API keys ----------
@@ -560,6 +696,17 @@ func (s *Store) migrate() error {
 		created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 	);
 	CREATE INDEX IF NOT EXISTS idx_cdn_owner ON cdn_objects(owner_id);
+	CREATE TABLE IF NOT EXISTS cdn_folders (
+		id BIGSERIAL PRIMARY KEY,
+		owner_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+		parent_id BIGINT REFERENCES cdn_folders(id) ON DELETE CASCADE,
+		name TEXT NOT NULL,
+		prefix TEXT UNIQUE NOT NULL,
+		created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+	);
+	CREATE INDEX IF NOT EXISTS idx_cdn_folders_parent ON cdn_folders(owner_id, parent_id);
+	ALTER TABLE cdn_objects ADD COLUMN IF NOT EXISTS folder_id BIGINT REFERENCES cdn_folders(id) ON DELETE CASCADE;
+	CREATE INDEX IF NOT EXISTS idx_cdn_obj_folder ON cdn_objects(folder_id);
 	CREATE TABLE IF NOT EXISTS api_keys (
 		id BIGSERIAL PRIMARY KEY,
 		owner_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,

@@ -6,6 +6,7 @@ package main
 // request's own scheme+host (honoring X-Forwarded-* behind a proxy).
 
 import (
+	"encoding/json"
 	"fmt"
 	"io"
 	"mime"
@@ -66,10 +67,50 @@ func cdnSafeName(name string) string {
 	return s
 }
 
-// GET /api/cdn — my objects
+// cdnOwnedFolder resolves a folder id param ("" / "0" = root → nil) and
+// checks the caller owns it (admins pass).
+func (s *Server) cdnOwnedFolder(u *User, raw string) (*CDNFolder, int, string) {
+	if raw == "" || raw == "0" || raw == "null" {
+		return nil, 0, ""
+	}
+	id, err := strconv.ParseInt(raw, 10, 64)
+	if err != nil {
+		return nil, 400, "bad folder id"
+	}
+	f, err := s.store.GetCDNFolder(id)
+	if err != nil {
+		return nil, 404, "folder not found"
+	}
+	if f.OwnerID != u.ID && u.Role != "admin" {
+		return nil, 403, "no access"
+	}
+	return f, 0, ""
+}
+
+// GET /api/cdn?folder=ID — my folders + objects in a folder (root by default)
 func (s *Server) handleCDNList(w http.ResponseWriter, r *http.Request) {
 	u := userFrom(r)
-	items, err := s.store.ListCDNObjects(u.ID)
+	folder, code, msg := s.cdnOwnedFolder(u, r.URL.Query().Get("folder"))
+	if code != 0 {
+		writeErr(w, code, msg)
+		return
+	}
+	ownerID := u.ID
+	var folderID *int64
+	breadcrumb := []CDNFolder{}
+	if folder != nil {
+		ownerID, folderID = folder.OwnerID, &folder.ID
+		if bc, err := s.store.CDNFolderPath(folder.ID); err == nil {
+			breadcrumb = bc
+		}
+		folder.URL = s.cdnURL(r, folder.Prefix) + "/"
+	}
+	items, err := s.store.ListCDNObjects(ownerID, folderID)
+	if err != nil {
+		writeErr(w, 500, "failed")
+		return
+	}
+	folders, err := s.store.ListCDNFolders(ownerID, folderID)
 	if err != nil {
 		writeErr(w, 500, "failed")
 		return
@@ -77,11 +118,116 @@ func (s *Server) handleCDNList(w http.ResponseWriter, r *http.Request) {
 	for i := range items {
 		items[i].URL = s.cdnURL(r, items[i].Key)
 	}
+	for i := range folders {
+		folders[i].URL = s.cdnURL(r, folders[i].Prefix) + "/"
+	}
+	if items == nil {
+		items = []CDNObject{}
+	}
+	if folders == nil {
+		folders = []CDNFolder{}
+	}
 	writeJSON(w, 200, map[string]any{
-		"items":     items,
-		"base_url":  s.baseURL(r),
-		"site_host": s.store.SiteHost(),
+		"items":      items,
+		"folders":    folders,
+		"folder":     folder,
+		"breadcrumb": breadcrumb,
+		"base_url":   s.baseURL(r),
+		"site_host":  s.store.SiteHost(),
 	})
+}
+
+// POST /api/cdn/folders {name, parent_id?} — create a folder (URL path prefix)
+func (s *Server) handleCDNCreateFolder(w http.ResponseWriter, r *http.Request) {
+	u := userFrom(r)
+	var body struct {
+		Name     string `json:"name"`
+		ParentID *int64 `json:"parent_id"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeErr(w, 400, "bad json")
+		return
+	}
+	name := strings.TrimSpace(body.Name)
+	if name == "" || len(name) > 120 || strings.ContainsAny(name, "/\\") {
+		writeErr(w, 400, "invalid folder name")
+		return
+	}
+	ownerID := u.ID
+	var parent *CDNFolder
+	if body.ParentID != nil && *body.ParentID != 0 {
+		p, code, msg := s.cdnOwnedFolder(u, strconv.FormatInt(*body.ParentID, 10))
+		if code != 0 {
+			writeErr(w, code, msg)
+			return
+		}
+		parent, ownerID = p, p.OwnerID
+	}
+	slug := cdnSafeName(name)
+	var prefix string
+	if parent != nil {
+		prefix = parent.Prefix + "/" + slug
+		if s.store.CDNFolderPrefixExists(prefix) {
+			writeJSON(w, 409, map[string]any{"error": "a folder with that name already exists here", "conflict": true})
+			return
+		}
+	} else {
+		prefix = randToken(4) + "/" + slug
+		if s.store.CDNFolderPrefixExists(prefix) {
+			prefix = randToken(4) + "/" + slug
+		}
+	}
+	var parentID *int64
+	if parent != nil {
+		parentID = &parent.ID
+	}
+	f, err := s.store.CreateCDNFolder(ownerID, parentID, name, prefix)
+	if err != nil {
+		writeErr(w, 500, "failed to create folder")
+		return
+	}
+	f.URL = s.cdnURL(r, f.Prefix) + "/"
+	writeJSON(w, 200, f)
+}
+
+// DELETE /api/cdn/folders/{id} — owner or admin; removes the whole subtree
+func (s *Server) handleCDNDeleteFolder(w http.ResponseWriter, r *http.Request) {
+	u := userFrom(r)
+	f, code, msg := s.cdnOwnedFolder(u, r.PathValue("id"))
+	if code != 0 || f == nil {
+		if code == 0 {
+			code, msg = 400, "bad folder id"
+		}
+		writeErr(w, code, msg)
+		return
+	}
+	paths, err := s.store.DeleteCDNFolder(f.ID)
+	if err != nil {
+		writeErr(w, 500, "failed")
+		return
+	}
+	for _, p := range paths {
+		os.Remove(filepath.Join(s.store.StorageDir(), p))
+	}
+	writeJSON(w, 200, map[string]any{"ok": true, "deleted_objects": len(paths)})
+}
+
+// cdnFolderKey picks a free "<prefix>/<safe name>" key, suffixing the stem
+// with -2, -3… on collision.
+func cdnFolderKey(prefix, name string, exists func(string) bool) string {
+	safe := cdnSafeName(name)
+	key := prefix + "/" + safe
+	if !exists(key) {
+		return key
+	}
+	ext := filepath.Ext(safe)
+	stem := strings.TrimSuffix(safe, ext)
+	for i := 2; ; i++ {
+		key = fmt.Sprintf("%s/%s-%d%s", prefix, stem, i, ext)
+		if !exists(key) || i > 9999 {
+			return key
+		}
+	}
 }
 
 // POST /api/cdn — multipart upload of one or more files → public objects
@@ -100,7 +246,17 @@ func (s *Server) handleCDNUpload(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, "no files")
 		return
 	}
-	var saved []CDNObject
+	folder, code, msg := s.cdnOwnedFolder(u, r.FormValue("folder_id"))
+	if code != 0 {
+		writeErr(w, code, msg)
+		return
+	}
+	ownerID := u.ID
+	var folderID *int64
+	if folder != nil {
+		ownerID, folderID = folder.OwnerID, &folder.ID
+	}
+	saved := []CDNObject{}
 	for _, fh := range files {
 		src, err := fh.Open()
 		if err != nil {
@@ -127,11 +283,19 @@ func (s *Server) handleCDNUpload(w http.ResponseWriter, r *http.Request) {
 			os.Remove(dstPath)
 			continue
 		}
-		key := randToken(4) + "/" + cdnSafeName(name)
-		o, err := s.store.CreateCDNObject(u.ID, key, name, mimeType, size, storageName)
-		if err != nil { // near-impossible key collision — retry once
-			key = randToken(4) + "/" + cdnSafeName(name)
-			o, err = s.store.CreateCDNObject(u.ID, key, name, mimeType, size, storageName)
+		var o *CDNObject
+		if folder != nil {
+			// readable key under the folder prefix; same-named files get
+			// "-2", "-3"… (never overwrite — URLs are cached as immutable)
+			key := cdnFolderKey(folder.Prefix, name, s.store.CDNKeyExists)
+			o, err = s.store.CreateCDNObject(ownerID, folderID, key, name, mimeType, size, storageName)
+		} else {
+			key := randToken(4) + "/" + cdnSafeName(name)
+			o, err = s.store.CreateCDNObject(ownerID, nil, key, name, mimeType, size, storageName)
+			if err != nil { // near-impossible key collision — retry once
+				key = randToken(4) + "/" + cdnSafeName(name)
+				o, err = s.store.CreateCDNObject(ownerID, nil, key, name, mimeType, size, storageName)
+			}
 		}
 		if err != nil {
 			os.Remove(dstPath)

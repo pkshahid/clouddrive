@@ -99,6 +99,8 @@ func main() {
 	mux.HandleFunc("GET /api/cdn", s.requireDeveloper(s.handleCDNList))
 	mux.HandleFunc("POST /api/cdn", s.requireDeveloper(s.handleCDNUpload))
 	mux.HandleFunc("DELETE /api/cdn/{id}", s.requireDeveloper(s.handleCDNDelete))
+	mux.HandleFunc("POST /api/cdn/folders", s.requireDeveloper(s.handleCDNCreateFolder))
+	mux.HandleFunc("DELETE /api/cdn/folders/{id}", s.requireDeveloper(s.handleCDNDeleteFolder))
 	mux.HandleFunc("GET /cdn/{key...}", s.handleCDNServe)
 
 	// Integration API (API-key auth via Authorization: Bearer / X-Api-Key).

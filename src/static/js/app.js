@@ -1228,6 +1228,9 @@ async function renderDownloads() {
 }
 
 /* ---------------- CDN ---------------- */
+// Folders are URL path prefixes: objects inside get /cdn/<rand>/<folder>/…/<file>.
+let cdnFolder = null; // current folder id (null = root)
+
 function cdnUpload(fileList) {
   const files = [...fileList];
   if (!files.length) return;
@@ -1237,6 +1240,7 @@ function cdnUpload(fileList) {
     <div class="progress"><div style="width:0%"></div></div>`;
   document.body.appendChild(bar);
   const fd = new FormData();
+  if (cdnFolder) fd.append('folder_id', cdnFolder);
   files.forEach(f => fd.append('files', f));
   const xhr = new XMLHttpRequest();
   xhr.open('POST', '/api/cdn');
@@ -1258,27 +1262,60 @@ function cdnUpload(fileList) {
   xhr.send(fd);
 }
 
+function cdnOpenFolder(id) {
+  cdnFolder = id || null;
+  renderCDN();
+}
+
 async function renderCDN() {
   const c = $('#content');
   c.innerHTML = '<div class="empty-state">Loading…</div>';
   try {
-    const d = await api('/api/cdn');
+    let d;
+    try {
+      d = await api('/api/cdn' + (cdnFolder ? `?folder=${cdnFolder}` : ''));
+    } catch (err) {
+      if (!cdnFolder) throw err;
+      cdnFolder = null; // folder vanished — fall back to root
+      d = await api('/api/cdn');
+    }
     const items = d.items || [];
+    const folders = d.folders || [];
+    const bc = d.breadcrumb || [];
     const isAdmin = state.user.role === 'admin';
+    const folderUrl = d.folder ? d.folder.url : d.base_url + '/cdn/';
+    const cols = 'grid-template-columns:34px 1.2fr 1.6fr 90px 130px 110px';
+    const crumbs = `<div class="cdn-crumbs">
+        <a class="crumb ${bc.length ? '' : 'current'}" data-id="">CDN</a>
+        ${bc.map((b, i) => `<span class="sep">›</span><a class="crumb ${i === bc.length - 1 ? 'current' : ''}" data-id="${b.id}">${esc(b.name)}</a>`).join('')}
+      </div>`;
     c.innerHTML = `
       <div class="sec-head">
-        <span style="min-width:0">Base URL: <code style="word-break:break-all">${esc(d.base_url)}</code>
+        <span style="min-width:0">${d.folder ? 'Folder URL' : 'Base URL'}: <code style="word-break:break-all">${esc(folderUrl)}</code>
           ${d.site_host ? '' : '<span class="slabel">(auto — request host)</span>'}</span>
-        <span style="display:flex;gap:8px">
-          <button class="btn" id="cdn-copy" title="Copy the CDN base URL — append a file path to it">${ICONS.copy} Copy CDN URL</button>
-          ${isAdmin ? '<button class="btn" id="cdn-base">Set base URL</button>' : ''}
-          <button class="btn btn-primary" id="cdn-up">${ICONS.upload} Upload files</button>
+        <span style="display:flex;gap:8px;flex-wrap:wrap">
+          <button class="btn" id="cdn-copy" title="Copy this ${d.folder ? 'folder' : 'CDN base'} URL — append a file name to it">${ICONS.copy} Copy ${d.folder ? 'folder' : 'CDN'} URL</button>
+          ${isAdmin && !d.folder ? '<button class="btn" id="cdn-base">Set base URL</button>' : ''}
+          <button class="btn" id="cdn-mkdir">${ICONS.folder} New folder</button>
+          <button class="btn btn-primary cdn-up">${ICONS.upload} Upload files</button>
         </span>
       </div>
-      ${items.length ? `<div class="file-table">
-        <div class="file-row head" style="grid-template-columns:34px 1.2fr 1.6fr 90px 130px 110px">
+      ${crumbs}
+      ${items.length || folders.length ? `<div class="file-table">
+        <div class="file-row head" style="${cols}">
           <span></span><span>Name</span><span>CDN URL</span><span>Size</span><span>Published</span><span></span></div>
-        ${items.map(o => `<div class="file-row" data-id="${o.id}" style="grid-template-columns:34px 1.2fr 1.6fr 90px 130px 110px">
+        ${folders.map(f => `<div class="file-row cdn-folder" data-fid="${f.id}" style="${cols};cursor:pointer">
+          <span class="ficon">${ICONS.folder}</span>
+          <span class="fname" title="${esc(f.name)}">${esc(f.name)}</span>
+          <span class="fcell lurl" title="${esc(f.url)}">${esc(f.url)}</span>
+          <span class="fcell">${f.items} item${f.items === 1 ? '' : 's'}</span>
+          <span class="fcell">${fmtDate(f.created_at)}</span>
+          <span style="display:flex;gap:2px">
+            <button class="icon-btn cdn-copy" data-url="${esc(f.url)}" title="Copy folder URL">${ICONS.link}</button>
+            <button class="icon-btn cdn-fdel" title="Delete folder">${ICONS.trash}</button>
+          </span>
+        </div>`).join('')}
+        ${items.map(o => `<div class="file-row" data-id="${o.id}" style="${cols}">
           <span class="ficon">${fileIcon({ name: o.name, mime_type: o.mime_type })}</span>
           <span class="fname" title="${esc(o.name)}">${esc(o.name)}</span>
           <span class="fcell lurl" title="${esc(o.url)}"><a href="${esc(o.url)}" target="_blank" rel="noopener" style="color:var(--accent-dark)">${esc(o.url)}</a></span>
@@ -1291,27 +1328,51 @@ async function renderCDN() {
           </span>
         </div>`).join('')}
       </div>
-      <p class="slabel" style="margin-top:10px">Objects are public — anyone with the URL can fetch them. <code>?download=1</code> forces an attachment download.</p>`
-      : `<div class="empty-state">${ICONS.file}<h3>No CDN objects</h3>
+      <p class="slabel" style="margin-top:10px">Objects are public — anyone with the URL can fetch them. <code>?download=1</code> forces an attachment download.
+        Files uploaded into a folder are published at <i>folder URL + file name</i>.</p>`
+      : `<div class="empty-state">${ICONS.file}<h3>${d.folder ? 'This folder is empty' : 'No CDN objects'}</h3>
           <p>Upload files to publish them at a public URL</p>
-          <button class="btn btn-primary" id="cdn-up">${ICONS.upload} Upload files</button></div>`}`;
-    $$('#cdn-up', c).forEach(b => b.onclick = () => {
+          <button class="btn btn-primary cdn-up">${ICONS.upload} Upload files</button></div>`}`;
+    $$('.cdn-crumbs .crumb', c).forEach(el => el.onclick = () => {
+      if (!el.classList.contains('current')) cdnOpenFolder(el.dataset.id ? +el.dataset.id : null);
+    });
+    $$('.cdn-up', c).forEach(b => b.onclick = () => {
       const fi = document.createElement('input');
       fi.type = 'file'; fi.multiple = true;
       fi.onchange = () => { if (fi.files.length) cdnUpload(fi.files); };
       fi.click();
     });
     $('#cdn-copy', c).onclick = () =>
-      copyText(d.base_url + '/cdn/', 'CDN URL copied — append a file path to use it');
+      copyText(folderUrl, `${d.folder ? 'Folder' : 'CDN'} URL copied — append a file name to use it`);
+    $('#cdn-mkdir', c).onclick = () =>
+      promptModal('New CDN folder', 'Folder name', '', async v => {
+        try {
+          await api('/api/cdn/folders', { method: 'POST', body: JSON.stringify({ name: v, parent_id: cdnFolder }) });
+          toast('Folder created');
+          renderCDN();
+        } catch (err) { toast(err.message, true); }
+      });
     const baseBtn = $('#cdn-base', c);
     if (baseBtn) baseBtn.onclick = () =>
       promptModal('CDN base URL', 'Site host / base URL (empty = use request host)', d.site_host || '', async v => {
         await api('/api/admin/settings', { method: 'PUT', body: JSON.stringify({ site_host: v.trim() }) });
         toast('Base URL updated');
         renderCDN();
+      }, true);
+    $$('.cdn-copy', c).forEach(b => b.onclick = e => {
+      e.stopPropagation();
+      copyText(b.dataset.url, 'CDN URL copied');
+    });
+    $$('.cdn-folder', c).forEach(row => row.onclick = () => cdnOpenFolder(+row.dataset.fid));
+    $$('.cdn-fdel', c).forEach(b => b.onclick = e => {
+      e.stopPropagation();
+      const f = folders.find(x => x.id === +b.closest('.file-row').dataset.fid);
+      confirmModal('Delete folder', `Delete "${f.name}" and everything inside it? All of its public URLs will stop working.`, async () => {
+        await api(`/api/cdn/folders/${f.id}`, { method: 'DELETE' });
+        toast('Folder deleted');
+        renderCDN();
       });
-    $$('.cdn-copy', c).forEach(b => b.onclick = () =>
-      copyText(b.dataset.url, 'CDN URL copied'));
+    });
     $$('.cdn-del', c).forEach(b => b.onclick = async () => {
       const row = b.closest('.file-row');
       const o = items.find(x => x.id === +row.dataset.id);
