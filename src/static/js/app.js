@@ -367,7 +367,7 @@ const TITLES = {
   drive: 'My Drive', shared: 'Shared with me', spaces: 'Shared Spaces', gallery: 'Gallery',
   links: 'My Links', downloads: 'Downloads', cdn: 'CDN', keys: 'API keys',
   'admin-overview': 'Overview', 'admin-users': 'Users',
-  'admin-storage': 'Storage', 'admin-host': 'Host files', 'admin-api': 'API keys',
+  'admin-storage': 'Storage', 'admin-host': 'File explorer', 'admin-api': 'API keys',
   'admin-telegram': 'Telegram',
 };
 function navigate(section, folderId = null) {
@@ -2364,115 +2364,946 @@ async function renderTelegram() {
   tgTimer = setInterval(paint, 2000);
 }
 
-/* ---------------- host files (admin) ---------------- */
+/* ---------------- host file explorer (admin) ---------------- */
+// Two-pane explorer over the host filesystem (/host bind) and
+// container-mounted drives (/drives): This PC overview, multi-select,
+// clipboard, drag & drop, upload, search, and the full set of file ops.
 function hostEntryUrls(p) {
   const q = '?path=' + encodeURIComponent(p);
   return { raw: '/api/admin/host/raw' + q, dl: '/api/admin/host/download' + q, stream: '/api/admin/host/stream' + q };
 }
-function hostPreview(list, idx) {
-  openLightbox(list, idx);
+const HXI = {
+  disk: `<svg viewBox="0 0 24 24"><path fill="currentColor" d="M6 2h12l4 6v12a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V8l4-6zm.9 2L4.6 8h14.8l-2.3-4H6.9zM12 11a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7z"/></svg>`,
+  pc: `<svg viewBox="0 0 24 24"><path fill="currentColor" d="M20 3H4c-1.1 0-2 .9-2 2v11c0 1.1.9 2 2 2h6l-2 3h8l-2-3h6c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zm0 13H4V5h16v11z"/></svg>`,
+  usb: `<svg viewBox="0 0 24 24"><path fill="currentColor" d="M15 7v4h1v2h-3V5h2l-3-4-3 4h2v8H8v-2.07A1.993 1.993 0 0 0 7 7.2a2 2 0 0 0-1 3.73V13c0 1.1.9 2 2 2h3v3.05a2.5 2.5 0 1 0 2 0V15h3c1.1 0 2-.9 2-2v-2h1V7h-4z"/></svg>`,
+  up: `<svg viewBox="0 0 24 24"><path fill="currentColor" d="M4 12l1.41 1.41L11 7.83V20h2V7.83l5.58 5.59L20 12l-8-8-8 8z"/></svg>`,
+  newFolder: `<svg viewBox="0 0 24 24"><path fill="currentColor" d="M20 6h-8l-2-2H4a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2zm-1 8h-3v3h-2v-3h-3v-2h3V9h2v3h3v2z"/></svg>`,
+  newFile: `<svg viewBox="0 0 24 24"><path fill="currentColor" d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8l-6-6zm2 14h-3v3h-2v-3H8v-2h3v-3h2v3h3v2zm-3-7V3.5L18.5 9H13z"/></svg>`,
+  list: `<svg viewBox="0 0 24 24"><path fill="currentColor" d="M3 13h2v-2H3v2zm0 4h2v-2H3v2zm0-8h2V7H3v2zm4 4h14v-2H7v2zm0 4h14v-2H7v2zM7 7v2h14V7H7z"/></svg>`,
+  grid: `<svg viewBox="0 0 24 24"><path fill="currentColor" d="M4 11h5V5H4v6zm0 7h5v-6H4v6zm6 0h5v-6h-5v6zm6 0h5v-6h-5v6zm-6-7h5V5h-5v6zm6-6v6h5V5h-5z"/></svg>`,
+  search: `<svg viewBox="0 0 24 24"><path fill="currentColor" d="M15.5 14h-.79l-.28-.27A6.47 6.47 0 0 0 16 9.5 6.5 6.5 0 1 0 9.5 16c1.61 0 3.09-.59 4.23-1.57l.27.28v.79l5 4.99L20.49 19l-4.99-5zm-6 0C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5 14 7.01 14 9.5 11.99 14 9.5 14z"/></svg>`,
+  zip: `<svg viewBox="0 0 24 24"><path fill="currentColor" d="M20 6h-8l-2-2H4a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2zm-4 10h-2v-2h2v2zm0-4h-2v-2h2v2zm-2-2h-2V8h2v2z"/></svg>`,
+  path: `<svg viewBox="0 0 24 24"><path fill="currentColor" d="M3.9 12a3.1 3.1 0 0 1 3.1-3.1h4V7H7a5 5 0 0 0 0 10h4v-1.9H7A3.1 3.1 0 0 1 3.9 12zM8 13h8v-2H8v2zm9-6h-4v1.9h4a3.1 3.1 0 0 1 0 6.2h-4V17h4a5 5 0 0 0 0-10z"/></svg>`,
+};
+const hx = {
+  path: null,            // null = This PC
+  back: [], fwd: [],
+  items: [], view: [],   // raw listing / visible sorted rows (each has .p = virtual path)
+  meta: {}, places: null,
+  sel: new Set(), anchor: -1,
+  clip: null,            // {mode:'cut'|'copy', paths:[]}
+  mode: localStorage.getItem('cd_hview') || 'list',
+  sort: (() => { try { return JSON.parse(localStorage.getItem('cd_hsort')) || { k: 'name', d: 1 }; } catch { return { k: 'name', d: 1 }; } })(),
+  hidden: localStorage.getItem('cd_hhidden') === '1',
+  filter: '', search: null, selectAfter: null,
+};
+const hxJoin = (dir, n) => (dir === '/' ? '' : dir) + '/' + n;
+const hxParent = p => p.replace(/\/[^/]+$/, '') || '/';
+const hxBase = p => p.split('/').pop() || '/';
+const hxProtected = p => p === '/' || p === '/drives' || /^\/drives\/[^/]+$/.test(p);
+const hxSize = n => n ? fmtSize(n) : '0 B';
+const hxRO = () => hx.path === null || !!hx.meta.read_only;
+const hxSelItems = () => hx.view.filter(x => hx.sel.has(x.p));
+function hxType(x) {
+  if (x.dir) return 'Folder';
+  const i = x.name.lastIndexOf('.');
+  return i > 0 ? x.name.slice(i + 1).toUpperCase() + ' file' : 'File';
 }
-// superadmin file ops on the host fs / mounted drives
-function hostCtxMenu(x, y, h, p, lbList) {
-  const li = lbList.findIndex(z => z.hpath === p);
-  const entries = [];
-  if (h.dir) entries.push({ label: 'Open', icon: ICONS.folder, fn: () => { state.hostPath = p; renderHost(); } });
-  else if (li >= 0) entries.push({ label: 'Preview', icon: ICONS.eye, fn: () => hostPreview(lbList, li) });
-  if (!h.dir) entries.push({ label: 'Download', icon: ICONS.download, fn: () => location.href = hostEntryUrls(p).dl });
-  entries.push({ label: 'Copy to CloudDrive…', icon: ICONS.upload, fn: () => hostImportDialog(p, h.name) });
-  entries.push('-');
-  entries.push({ label: 'Rename', icon: ICONS.rename, fn: () => hostRename(p, h.name) });
-  entries.push({ label: 'Move to…', icon: ICONS.move, fn: () => hostDestDialog('move', p, h.name) });
-  entries.push({ label: 'Copy to…', icon: ICONS.copy, fn: () => hostDestDialog('copy', p, h.name) });
-  entries.push('-');
-  entries.push({ label: 'Delete', icon: ICONS.trash, danger: true, fn: () => hostDelete(p, h.name, h.dir) });
-  entries.push('-');
-  entries.push({ label: 'Properties', icon: ICONS.info, fn: () => hostProps(p) });
-  ctxMenu(x, y, entries);
+
+/* -- navigation -- */
+function hxGo(p, push = true) {
+  if (push && hx.path !== p) { hx.back.push(hx.path); hx.fwd = []; }
+  hx.path = p;
+  hx.sel.clear(); hx.anchor = -1; hx.search = null; hx.filter = '';
+  renderHost();
 }
-function hostRename(p, oldName) {
-  promptModal('Rename', 'New name', oldName, async v => {
-    await api('/api/admin/host/rename', { method: 'POST', body: JSON.stringify({ path: p, name: v }) });
-    toast('Renamed');
-    renderHost();
-  });
+function hxBack() {
+  if (!hx.back.length) return;
+  hx.fwd.push(hx.path);
+  hxGo(hx.back.pop(), false);
 }
-function hostDelete(p, name, isDir) {
-  confirmModal('Delete', `Delete "${name}"${isDir ? ' and ALL its contents' : ''} from the host/drive? This cannot be undone.`, async () => {
-    const d = await api('/api/admin/host/delete', { method: 'POST', body: JSON.stringify({ paths: [p] }) });
-    toast(`Deleted ${d.deleted} item(s)${d.failed ? `, ${d.failed} failed` : ''}`, !!d.failed);
-    renderHost();
-  });
+function hxFwd() {
+  if (!hx.fwd.length) return;
+  hx.back.push(hx.path);
+  hxGo(hx.fwd.pop(), false);
 }
-// host-fs destination picker for move/copy
-function hostDestDialog(mode, srcPath, srcName) {
-  let cur = state.hostPath ?? '/';
-  const bd = openModal(`${modalHead((mode === 'move' ? 'Move' : 'Copy') + ' "' + srcName + '"')}
-    <div class="modal-body">
-      <div class="slabel" style="margin-bottom:10px">Pick a destination folder on the host/drive:</div>
-      <div id="hd-crumbs" class="breadcrumbs" style="margin-bottom:8px"></div>
-      <div id="hd-list" style="max-height:280px;min-height:90px;overflow:auto;border:1px solid var(--border);border-radius:10px;padding:4px"></div>
-    </div>
-    <div class="modal-foot">
-      <button class="btn modal-x">Cancel</button>
-      <button class="btn btn-primary" id="hd-go">${mode === 'move' ? 'Move here' : 'Copy here'}</button>
-    </div>`);
-  const listEl = $('#hd-list', bd), crEl = $('#hd-crumbs', bd);
-  async function render() {
-    const segs = cur.split('/').filter(Boolean);
-    let acc = '';
-    crEl.innerHTML = `<span class="crumb${segs.length ? '' : ' current'}" data-p="/">/</span>` +
-      segs.map((s, i) => { acc += '/' + s; return `<span class="sep">›</span><span class="crumb${i === segs.length - 1 ? ' current' : ''}" data-p="${esc(acc)}">${esc(s)}</span>`; }).join('');
-    $$('.crumb', crEl).forEach(el => el.onclick = () => { cur = el.dataset.p; render(); });
-    listEl.innerHTML = '<div style="padding:14px;text-align:center;color:var(--muted)">Loading…</div>';
+function hxUp() {
+  if (hx.path === null) return;
+  if (hx.search) { hx.search = null; hx.filter = ''; $('#hx-q').value = ''; hxPaint(); return; }
+  hxGo(hx.path === '/' || hx.path === '/drives' ? null : hxParent(hx.path));
+}
+function hxRefresh(places) {
+  if (places) hx.places = null;
+  if (state.section === 'admin-host') renderHost(true);
+}
+
+/* -- render -- */
+async function renderHost(keep) {
+  const c = $('#content');
+  const q = hx.search?.q || hx.filter;
+  c.innerHTML = `<div class="hx">
+    <aside class="hx-side" id="hx-side"></aside>
+    <section class="hx-main">
+      <div class="hx-bar">
+        <span class="hx-nav">
+          <button class="icon-btn" id="hx-back" title="Back (Alt+←)">${ICONS.chevL}</button>
+          <button class="icon-btn" id="hx-fwd" title="Forward (Alt+→)">${ICONS.chevR}</button>
+          <button class="icon-btn" id="hx-up" title="Up (Backspace)">${HXI.up}</button>
+          <button class="icon-btn" id="hx-ref" title="Refresh">${ICONS.retry}</button>
+        </span>
+        <div class="hx-path" id="hx-path" title="Click empty space to type a path"></div>
+        <div class="hx-search">${HXI.search}<input id="hx-q" type="text" autocomplete="off" spellcheck="false"
+          placeholder="Filter · Enter searches subfolders" value="${esc(q)}"></div>
+      </div>
+      <div class="hx-actions" id="hx-actions"></div>
+      <div class="hx-body" id="hx-body"><div class="empty-state">Loading…</div></div>
+      <div class="hx-status" id="hx-status"></div>
+    </section>
+  </div>
+  <input type="file" id="hx-file" multiple hidden>`;
+  hxBindShell();
+  const placesP = hx.places ? null : api('/api/admin/host/places')
+    .then(d => { hx.places = d; }).catch(() => { hx.places = { disks: [], drives: [] }; });
+  if (hx.path !== null && !hx.search) {
     try {
-      const d = await api('/api/admin/host?path=' + encodeURIComponent(cur));
-      const dirs = (d.items || []).filter(x => x.dir);
-      listEl.innerHTML = dirs.length
-        ? dirs.map(x => `<div class="im-row" data-n="${esc(x.name)}" style="display:flex;align-items:center;gap:10px;padding:9px 10px;border-radius:8px;cursor:pointer;color:var(--text)"><span style="color:var(--muted);display:inline-flex">${ICONS.folder}</span><span style="font-size:13.5px">${esc(x.name)}</span></div>`).join('')
-        : '<div style="padding:14px;text-align:center;color:var(--muted);font-size:13px">No subfolders</div>';
-      $$('.im-row', listEl).forEach(el => {
-        el.onmouseenter = () => el.style.background = 'var(--hover, rgba(127,127,127,.08))';
-        el.onmouseleave = () => el.style.background = '';
-        el.onclick = () => { cur = (cur === '/' ? '' : cur) + '/' + el.dataset.n; render(); };
-      });
+      const d = await api('/api/admin/host?path=' + encodeURIComponent(hx.path));
+      hx.path = d.path;
+      hx.meta = d;
+      hx.items = (d.items || []).map(x => ({ ...x, p: hxJoin(d.path, x.name) }));
     } catch (e) {
-      listEl.innerHTML = `<div style="padding:14px;text-align:center;color:var(--danger)">${esc(e.message)}</div>`;
+      if (e.status === 401) return;
+      toast(e.message, true);
+      hx.path = null;
     }
   }
-  $('#hd-go', bd).onclick = async () => {
-    $('#hd-go', bd).disabled = true;
-    try {
-      const d = await api('/api/admin/host/' + mode, { method: 'POST', body: JSON.stringify({ paths: [srcPath], dest: cur }) });
-      bd.close();
-      toast(`${mode === 'move' ? 'Moved' : 'Copied'} ${d.done} item(s)${d.failed ? `, ${d.failed} failed` : ''}`, !!d.failed);
-      renderHost();
-    } catch (e) {
-      toast(e.message, true);
-      $('#hd-go', bd).disabled = false;
-    }
-  };
-  render();
+  if (hx.path === null) { hx.items = []; hx.meta = {}; }
+  if (placesP) await placesP;
+  if (state.section !== 'admin-host') return;
+  if (keep) {
+    const have = new Set(hx.items.map(x => x.p));
+    [...hx.sel].forEach(p => { if (!have.has(p)) hx.sel.delete(p); });
+  } else if (!hx.search) hx.sel.clear();
+  if (hx.selectAfter) { hx.sel = new Set([hx.selectAfter]); }
+  hxPaint();
+  if (hx.selectAfter) {
+    $('#hx-body .selected')?.scrollIntoView({ block: 'nearest' });
+    hx.selectAfter = null;
+  }
 }
-async function hostProps(p) {
+
+function hxPaint() {
+  hxPaintSide();
+  hxPaintPath();
+  hxPaintBody();
+  hxPaintActions();
+  hxPaintStatus();
+  $('#hx-back').disabled = !hx.back.length;
+  $('#hx-fwd').disabled = !hx.fwd.length;
+  $('#hx-up').disabled = hx.path === null;
+}
+
+function hxBindShell() {
+  $('#hx-back').onclick = hxBack;
+  $('#hx-fwd').onclick = hxFwd;
+  $('#hx-up').onclick = hxUp;
+  $('#hx-ref').onclick = () => hxRefresh(true);
+  const qi = $('#hx-q');
+  qi.oninput = () => {
+    hx.filter = qi.value.trim();
+    if (hx.search && !hx.filter) hx.search = null;
+    if (!hx.search) { hxPaintPath(); hxPaintBody(); hxPaintStatus(); hxPaintActions(); }
+  };
+  qi.onkeydown = e => {
+    if (e.key === 'Escape') { qi.value = ''; qi.oninput(); qi.blur(); }
+    if (e.key === 'Enter' && qi.value.trim() && hx.path !== null) hxSearch(qi.value.trim());
+  };
+  const fi = $('#hx-file');
+  fi.onchange = () => { const f = [...fi.files]; fi.value = ''; hxUpload(f, hx.path); };
+  const body = $('#hx-body');
+  body.addEventListener('click', e => {
+    if (!e.target.closest('[data-i], .hx-head, .hx-disk, .drive-card')) hxSelClear();
+  });
+  body.addEventListener('contextmenu', e => {
+    if (e.target.closest('[data-i]') || hx.path === null) return;
+    e.preventDefault();
+    hxSelClear();
+    hxBgMenu(e.clientX, e.clientY);
+  });
+  hxDropTarget(body, () => hx.path);
+}
+
+function hxPaintSide() {
+  const el = $('#hx-side');
+  const P = hx.places || { disks: [], drives: [] };
+  // highlight the place with the longest matching prefix
+  const cands = [...P.disks.map(d => d.path), ...P.drives.filter(d => d.mount_path).map(d => d.mount_path)];
+  let active = null;
+  if (hx.path !== null) for (const p of cands) {
+    if ((hx.path === p || hx.path.startsWith(p === '/' ? '/' : p + '/')) && (!active || p.length > active.length)) active = p;
+  }
+  const item = (p, label, icon, d) => {
+    const pct = d && d.total ? Math.round((d.total - d.free) / d.total * 100) : null;
+    return `<div class="hx-place${(p === null ? hx.path === null : active === p) ? ' active' : ''}" data-p="${p === null ? '' : esc(p)}" title="${esc(p ?? 'This PC')}">
+      <span class="hx-pl-ic">${icon}</span>
+      <span class="hx-pl-t"><span class="hx-pl-n">${esc(label)}</span>
+        ${pct !== null ? `<span class="hx-pl-bar${pct > 90 ? ' full' : ''}"><i style="width:${pct}%"></i></span>` : ''}</span>
+    </div>`;
+  };
+  const mounted = P.drives.filter(d => d.mount_path);
+  el.innerHTML = item(null, 'This PC', HXI.pc) +
+    `<div class="hx-pl-head">Disks</div>` +
+    P.disks.map(d => item(d.path, d.system ? 'System (/)' : d.label, d.external ? HXI.usb : HXI.disk, d)).join('') +
+    (mounted.length ? `<div class="hx-pl-head">Mounted drives</div>` +
+      mounted.map(d => item(d.mount_path, d.name + (d.model ? ' · ' + d.model : ''), d.external ? HXI.usb : HXI.disk)).join('') : '');
+  $$('.hx-place', el).forEach(pl => {
+    const p = pl.dataset.p || null;
+    pl.onclick = () => hxGo(p);
+    if (p) hxDropTarget(pl, () => p);
+  });
+}
+
+function hxPaintPath() {
+  const el = $('#hx-path');
+  let html = `<span class="crumb${hx.path === null ? ' current' : ''}" data-p="">This PC</span>`;
+  if (hx.path !== null) {
+    const drives = hx.path === '/drives' || hx.path.startsWith('/drives/');
+    const segs = hx.path.split('/').filter(Boolean);
+    const rootLabel = '/';
+    if (!drives) html += `<span class="sep">›</span><span class="crumb${segs.length ? '' : ' current'}" data-p="/">${rootLabel}</span>`;
+    segs.forEach((s, i) => {
+      const p = '/' + segs.slice(0, i + 1).join('/');
+      html += `<span class="sep">›</span><span class="crumb${i === segs.length - 1 ? ' current' : ''}" data-p="${esc(p)}">${esc(s)}</span>`;
+    });
+    if (hx.search) html += `<span class="sep">›</span><span class="crumb current">Search “${esc(hx.search.q)}”</span>`;
+  }
+  el.innerHTML = `<div class="breadcrumbs">${html}</div>`;
+  $$('.crumb[data-p]', el).forEach(cr => {
+    const p = cr.dataset.p || null;
+    cr.onclick = e => { e.stopPropagation(); hxGo(p); };
+    if (p) hxDropTarget(cr, () => p);
+  });
+  // click empty space → editable path field
+  el.onclick = e => {
+    if (e.target.closest('.crumb') || $('input', el)) return;
+    el.innerHTML = `<input type="text" class="hx-path-in" value="${esc(hx.path ?? '/')}" spellcheck="false">`;
+    const inp = $('input', el);
+    inp.focus(); inp.select();
+    inp.onkeydown = ev => {
+      if (ev.key === 'Enter') { const v = inp.value.trim() || '/'; hxGo(v.startsWith('/') ? v.replace(/\/+$/, '') || '/' : '/' + v); }
+      if (ev.key === 'Escape') hxPaintPath();
+    };
+    inp.onblur = () => setTimeout(() => { if (inp.isConnected) hxPaintPath(); }, 150);
+  };
+}
+
+function hxSorted(items) {
+  const { k, d } = hx.sort;
+  const f = hx.search ? '' : hx.filter.toLowerCase();
+  const ext = n => { const i = n.lastIndexOf('.'); return i > 0 ? n.slice(i + 1).toLowerCase() : ''; };
+  return items
+    .filter(x => (hx.hidden || !x.name.startsWith('.')) && (!f || x.name.toLowerCase().includes(f)))
+    .sort((a, b) => {
+      if (a.dir !== b.dir) return a.dir ? -1 : 1;
+      let r = 0;
+      if (k === 'size') r = (a.size || 0) - (b.size || 0);
+      else if (k === 'modified') r = a.modified - b.modified;
+      else if (k === 'type') r = ext(a.name).localeCompare(ext(b.name));
+      return (r || a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' })) * d;
+    });
+}
+
+function hxPaintBody() {
+  const body = $('#hx-body');
+  if (!body) return;
+  if (hx.path === null) { hx.view = []; hxPaintPC(body); return; }
+  if (hx.search?.loading) { body.innerHTML = '<div class="empty-state">Searching…</div>'; return; }
+  hx.view = hxSorted(hx.search ? hx.search.items : hx.items);
+  const cut = new Set(hx.clip?.mode === 'cut' ? hx.clip.paths : []);
+  if (!hx.view.length) {
+    body.innerHTML = `<div class="empty-state" style="padding:60px 20px"><h3>${hx.search ? 'No matches' : hx.filter ? 'Nothing matches the filter' : 'This folder is empty'}</h3>
+      ${!hx.search && !hxRO() ? '<p>Drop files here to upload, or right-click for more options.</p>' : ''}</div>`;
+    return;
+  }
+  const date = x => new Date(x.modified * 1000).toLocaleString(undefined, { year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+  const fobj = x => ({ name: x.name, is_folder: x.dir, mime_type: x.mime_type || '' });
+  const mountPill = x => x.mount ? ' <span class="pill viewer">mount</span>' : '';
+  if (hx.mode === 'grid') {
+    body.innerHTML = `<div class="file-grid hx-grid">${hx.view.map((x, i) => {
+      const img = !x.dir && /^image\//.test(x.mime_type || '') && x.size < 25 << 20;
+      return `<div class="file-card hx-card${hx.sel.has(x.p) ? ' selected' : ''}${cut.has(x.p) ? ' hx-cut' : ''}" data-i="${i}" draggable="true" title="${esc(x.name)}">
+        <span class="hx-ck"><input type="checkbox" tabindex="-1"${hx.sel.has(x.p) ? ' checked' : ''}></span>
+        <div class="file-thumb">${img ? `<img loading="lazy" alt="" src="${esc(hostEntryUrls(x.p).raw)}">` : fileIcon(fobj(x))}</div>
+        <div class="file-name">${esc(x.name)}</div>
+        <div class="file-meta">${x.dir ? (x.mount ? 'Mount point' : 'Folder') : fmtSize(x.size)}</div>
+      </div>`;
+    }).join('')}</div>`;
+    $$('.file-thumb img', body).forEach(im => im.onerror = () => {
+      const x = hx.view[+im.closest('[data-i]').dataset.i];
+      im.outerHTML = fileIcon(fobj(x));
+    });
+  } else {
+    const k = hx.sort.k, arrow = key => key === k ? (hx.sort.d > 0 ? ' ▲' : ' ▼') : '';
+    body.innerHTML = `<div class="file-table hx-table">
+      <div class="file-row head hx-row hx-head">
+        <span class="hx-ck"><input type="checkbox" id="hx-all" tabindex="-1"${hx.view.length && hx.view.every(x => hx.sel.has(x.p)) ? ' checked' : ''}></span>
+        <span></span>
+        <span class="hx-sort" data-k="name">Name${arrow('name')}</span>
+        <span class="hx-sort" data-k="size">Size${arrow('size')}</span>
+        ${hx.search ? '<span>Location</span>' : `<span class="hx-sort hx-type" data-k="type">Type${arrow('type')}</span>`}
+        <span class="hx-sort hx-mod" data-k="modified">Modified${arrow('modified')}</span>
+        <span></span>
+      </div>
+      ${hx.view.map((x, i) => `<div class="file-row hx-row${hx.sel.has(x.p) ? ' selected' : ''}${cut.has(x.p) ? ' hx-cut' : ''}" data-i="${i}" draggable="true">
+        <span class="hx-ck"><input type="checkbox" tabindex="-1"${hx.sel.has(x.p) ? ' checked' : ''}></span>
+        <span class="ficon">${fileIcon(fobj(x))}</span>
+        <span class="fname" title="${esc(x.name)}"><span class="hx-nm">${esc(x.name)}</span>${mountPill(x)}</span>
+        <span class="fcell">${x.dir ? '—' : hxSize(x.size)}</span>
+        ${hx.search ? `<span class="fcell hx-type" title="${esc(hxParent(x.p))}">${esc(hxParent(x.p))}</span>` : `<span class="fcell hx-type">${esc(hxType(x))}</span>`}
+        <span class="fcell hx-mod">${date(x)}</span>
+        <button class="icon-btn hx-dots" title="More actions">${ICONS.dots}</button>
+      </div>`).join('')}
+    </div>`;
+    $('#hx-all', body).onclick = e => { e.stopPropagation(); e.target.checked ? hxSelectAll() : hxSelClear(); };
+    $$('.hx-sort', body).forEach(s => s.onclick = e => {
+      e.stopPropagation();
+      hx.sort = { k: s.dataset.k, d: hx.sort.k === s.dataset.k ? -hx.sort.d : 1 };
+      localStorage.setItem('cd_hsort', JSON.stringify(hx.sort));
+      hxPaintBody();
+    });
+  }
+  const coarse = matchMedia('(pointer: coarse)').matches;
+  $$('[data-i]', body).forEach(el => {
+    const i = +el.dataset.i, x = hx.view[i];
+    el.addEventListener('click', e => {
+      if (e.target.closest('.hx-dots')) return;
+      const ck = e.target.closest('.hx-ck');
+      // touch: tap opens unless a selection is in progress
+      if (coarse && !ck && !e.shiftKey && !e.ctrlKey && !e.metaKey && !hx.sel.size) { hxOpen(x); return; }
+      hxClickSel(i, e, ck || (coarse && hx.sel.size));
+    });
+    el.addEventListener('dblclick', e => { if (!e.target.closest('.hx-ck, .hx-dots')) hxOpen(x); });
+    el.addEventListener('contextmenu', e => {
+      e.preventDefault(); e.stopPropagation();
+      if (!hx.sel.has(x.p)) hxSelectOnly(i);
+      hxMenu(e.clientX, e.clientY);
+    });
+    const dots = $('.hx-dots', el);
+    if (dots) dots.onclick = e => {
+      e.stopPropagation();
+      if (!hx.sel.has(x.p)) hxSelectOnly(i);
+      const r = dots.getBoundingClientRect();
+      hxMenu(r.left, r.bottom + 4);
+    };
+    el.addEventListener('dragstart', e => {
+      if (!hx.sel.has(x.p)) hxSelectOnly(i);
+      e.dataTransfer.setData('application/x-cd-host', JSON.stringify(hxSelItems().map(y => y.p)));
+      e.dataTransfer.effectAllowed = 'copyMove';
+    });
+    if (x.dir) hxDropTarget(el, () => x.p);
+  });
+}
+
+function hxPaintPC(body) {
+  const P = hx.places || { disks: [], drives: [] };
+  const disk = d => {
+    const used = d.total - d.free, pct = d.total ? Math.round(used / d.total * 100) : 0;
+    return `<div class="hx-disk" data-p="${esc(d.path)}" title="${esc(d.source || '')} ${esc(d.fs_type || '')}">
+      <span class="hx-disk-ic">${d.external ? HXI.usb : HXI.disk}</span>
+      <div class="hx-disk-m">
+        <div class="hx-disk-n">${esc(d.system ? 'System disk' : d.label)} <span class="slabel">${esc(d.path)}</span></div>
+        <div class="progress${pct > 90 ? ' hx-full' : ''}"><div style="width:${pct}%"></div></div>
+        <div class="slabel">${fmtSize(d.free)} free of ${fmtSize(d.total)}${d.fs_type ? ' · ' + esc(d.fs_type) : ''}${d.read_only ? ' · read-only' : ''}${d.external ? ' · external' : ''}</div>
+      </div>
+    </div>`;
+  };
+  const drv = x => {
+    const status = x.host_path ? 'mounted on host' : x.mount_path ? 'mounted' : 'not mounted';
+    const open = p => `<button class="btn drv-open" data-p="${esc(p)}">Open</button>`;
+    const btns = x.mount_path ? open(x.mount_path) + `<button class="btn drv-umount" data-n="${esc(x.name)}">Unmount</button>`
+      : x.host_path ? (virtualOf(x.host_path) ? open(virtualOf(x.host_path)) : '')
+      : `<button class="btn btn-primary drv-mount" data-n="${esc(x.name)}">Mount</button>`;
+    return `<div class="drive-card">
+      <span class="dc-icon">${x.external ? HXI.usb : HXI.disk}</span>
+      <div class="dc-meta">
+        <div class="dc-name">${esc(x.name)}${x.model ? ' · ' + esc(x.model) : ''}</div>
+        <div class="slabel">${fmtSize(x.size)} · ${x.external ? 'USB/removable' : 'internal'} · ${status}</div>
+      </div>
+      <div style="display:flex;gap:6px;flex-shrink:0">${btns}</div>
+    </div>`;
+  };
+  // host mount paths are host-absolute; the explorer sees them as-is under HOST_ROOT
+  function virtualOf(p) { return p || null; }
+  const parts = P.drives.filter(x => x.part || !P.drives.some(y => y.part && y.disk === x.name));
+  body.innerHTML = `
+    <div class="section-title">Disks &amp; volumes</div>
+    <div class="hx-disks">${P.disks.map(disk).join('') || '<div class="slabel">No disks found</div>'}</div>
+    ${parts.length ? `<div class="section-title">Devices</div><div class="drive-cards">${parts.map(drv).join('')}</div>
+      <p class="slabel">Unmounted devices can be mounted inside the container at /drives/&lt;name&gt; (read-write when the filesystem allows, read-only otherwise).</p>` : ''}`;
+  $$('.hx-disk', body).forEach(el => {
+    el.onclick = () => hxGo(el.dataset.p);
+    hxDropTarget(el, () => el.dataset.p);
+  });
+  $$('.drv-open', body).forEach(b => b.onclick = () => hxGo(b.dataset.p));
+  $$('.drv-mount', body).forEach(b => b.onclick = async () => {
+    b.disabled = true; b.textContent = 'Mounting…';
+    try {
+      const r = await api('/api/admin/host/drives/mount', { method: 'POST', body: JSON.stringify({ name: b.dataset.n }) });
+      toast(`Mounted at ${r.mount_path}`);
+      hx.places = null;
+      hxGo(r.mount_path);
+    } catch (e) { toast(e.message, true); b.disabled = false; b.textContent = 'Mount'; }
+  });
+  $$('.drv-umount', body).forEach(b => b.onclick = async () => {
+    b.disabled = true;
+    try {
+      await api('/api/admin/host/drives/unmount', { method: 'POST', body: JSON.stringify({ name: b.dataset.n }) });
+      toast('Unmounted');
+    } catch (e) { toast(e.message, true); }
+    hxRefresh(true);
+  });
+}
+
+function hxPaintActions() {
+  const el = $('#hx-actions');
+  if (!el) return;
+  if (hx.path === null) {
+    el.innerHTML = `<span class="slabel">Pick a disk to browse · right-click files for actions</span>`;
+    return;
+  }
+  const s = hxSelItems(), n = s.length, ro = hxRO();
+  const prot = s.some(x => hxProtected(x.p));
+  const btn = (act, icon, label, on, title) =>
+    `<button class="btn hx-btn" data-act="${act}" title="${esc(title || label)}"${on ? '' : ' disabled'}>${icon}<span>${label}</span></button>`;
+  el.innerHTML =
+    btn('newfolder', HXI.newFolder, 'New folder', !ro, 'New folder (Ctrl+Shift+N)') +
+    btn('newfile', HXI.newFile, 'New file', !ro) +
+    btn('upload', ICONS.upload, 'Upload', !ro) +
+    '<span class="hx-sep"></span>' +
+    btn('cut', ICONS.cut, 'Cut', n && !prot, 'Cut (Ctrl+X)') +
+    btn('copy', ICONS.copy, 'Copy', n, 'Copy (Ctrl+C)') +
+    btn('paste', ICONS.paste, 'Paste', hx.clip && !ro, hx.clip ? `Paste ${hx.clip.paths.length} item(s) (Ctrl+V)` : 'Paste (Ctrl+V)') +
+    '<span class="hx-sep"></span>' +
+    btn('rename', ICONS.rename, 'Rename', n === 1 && !prot, 'Rename (F2)') +
+    btn('delete', ICONS.trash, 'Delete', n && !prot, 'Delete (Del)') +
+    '<span class="hx-sep"></span>' +
+    btn('download', ICONS.download, 'Download', n, 'Download (folders/multiple as ZIP)') +
+    btn('props', ICONS.info, 'Properties', true) +
+    `<span style="flex:1"></span>
+    <div class="view-toggle hx-vt">
+      <button class="icon-btn${hx.mode === 'list' ? ' active' : ''}" data-view="list" title="List">${HXI.list}</button>
+      <button class="icon-btn${hx.mode === 'grid' ? ' active' : ''}" data-view="grid" title="Grid">${HXI.grid}</button>
+    </div>
+    <button class="icon-btn" data-act="more" title="More">${ICONS.dots}</button>`;
+  $$('[data-act]', el).forEach(b => b.onclick = e => {
+    e.stopPropagation();
+    if (b.dataset.act === 'more') { const r = b.getBoundingClientRect(); hxBgMenu(r.left, r.bottom + 4, true); return; }
+    hxAction(b.dataset.act);
+  });
+  $$('[data-view]', el).forEach(b => b.onclick = () => {
+    hx.mode = b.dataset.view;
+    localStorage.setItem('cd_hview', hx.mode);
+    hxPaintActions(); hxPaintBody();
+  });
+}
+
+function hxPaintStatus() {
+  const el = $('#hx-status');
+  if (!el) return;
+  const parts = [];
+  if (hx.path === null) {
+    const P = hx.places || { disks: [], drives: [] };
+    parts.push(`${P.disks.length} disk(s)`, `${P.drives.length} device(s)`);
+  } else {
+    const all = hx.search ? hx.search.items : hx.items;
+    parts.push(`${hx.view.length} item(s)`);
+    const hid = hx.hidden ? 0 : all.filter(x => x.name.startsWith('.')).length;
+    if (hid) parts.push(`${hid} hidden`);
+    const s = hxSelItems();
+    if (s.length) parts.push(`<b>${s.length} selected</b>` + (s.some(x => !x.dir) ? ` · ${hxSize(s.reduce((a, x) => a + (x.dir ? 0 : x.size), 0))}` : ''));
+    if (hx.search?.truncated) parts.push('showing first results only');
+    if (hx.meta.disk_total) parts.push(`${fmtSize(hx.meta.disk_free)} free of ${fmtSize(hx.meta.disk_total)}`);
+    if (hx.meta.read_only) parts.push('<span class="pill viewer">read-only</span>');
+  }
+  if (hx.clip) parts.push(`${hx.clip.paths.length} item(s) on clipboard (${hx.clip.mode})`);
+  el.innerHTML = parts.join('<span class="hx-dot">·</span>');
+}
+
+/* -- selection -- */
+function hxSelPaint() {
+  $$('#hx-body [data-i]').forEach(el => {
+    const on = hx.sel.has(hx.view[+el.dataset.i].p);
+    el.classList.toggle('selected', on);
+    const ck = $('.hx-ck input', el); if (ck) ck.checked = on;
+  });
+  const all = $('#hx-all');
+  if (all) all.checked = hx.view.length > 0 && hx.view.every(x => hx.sel.has(x.p));
+  hxPaintActions();
+  hxPaintStatus();
+}
+function hxSelectOnly(i) { hx.sel = new Set([hx.view[i].p]); hx.anchor = i; hxSelPaint(); }
+function hxSelClear() { if (!hx.sel.size) return; hx.sel.clear(); hx.anchor = -1; hxSelPaint(); }
+function hxSelectAll() { hx.view.forEach(x => hx.sel.add(x.p)); hxSelPaint(); }
+function hxClickSel(i, e, toggle) {
+  const x = hx.view[i];
+  if (e.shiftKey && hx.anchor >= 0) {
+    if (!(e.ctrlKey || e.metaKey)) hx.sel.clear();
+    const [a, b] = [Math.min(hx.anchor, i), Math.max(hx.anchor, i)];
+    for (let k = a; k <= b; k++) hx.sel.add(hx.view[k].p);
+  } else if (e.ctrlKey || e.metaKey || toggle) {
+    hx.sel.has(x.p) ? hx.sel.delete(x.p) : hx.sel.add(x.p);
+    hx.anchor = i;
+  } else {
+    hx.sel = new Set([x.p]);
+    hx.anchor = i;
+  }
+  hxSelPaint();
+}
+function hxArrow(dir, extend) {
+  if (!hx.view.length) return;
+  let i = hx.anchor < 0 ? (dir > 0 ? 0 : hx.view.length - 1) : Math.max(0, Math.min(hx.view.length - 1, hx.anchor + dir));
+  if (extend && hx.anchor >= 0) hx.sel.add(hx.view[i].p);
+  else hx.sel = new Set([hx.view[i].p]);
+  hx.anchor = i;
+  hxSelPaint();
+  $(`#hx-body [data-i="${i}"]`)?.scrollIntoView({ block: 'nearest' });
+}
+
+/* -- actions -- */
+function hxLbList() {
+  return hx.view.filter(h => !h.dir && cdFileKind({ name: h.name, mime_type: h.mime_type || '' }) !== '')
+    .map(h => {
+      const u = hostEntryUrls(h.p);
+      return { hpath: h.p, name: h.name, mime_type: h.mime_type || '', size: h.size,
+               publicSrc: u.raw, publicDl: u.dl, publicStream: u.stream };
+    });
+}
+function hxOpen(x) {
+  if (x.dir) { hxGo(x.p); return; }
+  const lb = hxLbList(), i = lb.findIndex(z => z.hpath === x.p);
+  if (i >= 0) openLightbox(lb, i);
+  else location.href = hostEntryUrls(x.p).dl;
+}
+function hxAction(act, target) {
+  const s = hxSelItems();
+  switch (act) {
+    case 'newfolder': return hxNew(true);
+    case 'newfile': return hxNew(false);
+    case 'upload': return $('#hx-file').click();
+    case 'cut': case 'copy':
+      hx.clip = { mode: act, paths: s.map(x => x.p) };
+      toast(`${s.length} item(s) ${act === 'cut' ? 'cut' : 'copied'} — paste with Ctrl+V`);
+      hxPaintBody(); hxSelPaint();
+      return;
+    case 'paste': return hxPaste(target || hx.path);
+    case 'rename': return hxRename(s[0]);
+    case 'delete': return hxDelete(s);
+    case 'download': return hxDownload(s);
+    case 'props': return hxProps(s);
+  }
+}
+function hxPaste(dest) {
+  const c = hx.clip;
+  if (!c || dest == null) return;
+  hxTransfer(c.mode === 'cut' ? 'move' : 'copy', c.paths, dest, () => { if (c.mode === 'cut') hx.clip = null; });
+}
+function hxNew(dir) {
+  if (hxRO()) return;
+  const where = hx.path;
+  promptModal(dir ? 'New folder' : 'New file', 'Name', dir ? 'New folder' : 'untitled.txt', async v => {
+    try {
+      await api('/api/admin/host/' + (dir ? 'mkdir' : 'touch'), { method: 'POST', body: JSON.stringify({ path: where, name: v }) });
+      toast(dir ? 'Folder created' : 'File created');
+      hx.selectAfter = hxJoin(where, v);
+      hxRefresh();
+    } catch (e) { toast(e.message, true); }
+  });
+}
+function hxRename(x) {
+  if (!x || hxProtected(x.p)) return;
+  promptModal('Rename', 'New name', x.name, async v => {
+    if (v === x.name) return;
+    try {
+      await api('/api/admin/host/rename', { method: 'POST', body: JSON.stringify({ path: x.p, name: v }) });
+      toast('Renamed');
+      if (hx.clip) hx.clip.paths = hx.clip.paths.map(p => p === x.p ? hxJoin(hxParent(x.p), v) : p);
+      hx.selectAfter = hxJoin(hxParent(x.p), v);
+      if (hx.search) hx.search = null;
+      hxRefresh();
+    } catch (e) { toast(e.message, true); }
+  });
+}
+function hxDelete(s) {
+  s = s.filter(x => !hxProtected(x.p));
+  if (!s.length) return;
+  const n = s.length, mounts = s.some(x => x.mount);
+  const msg = n === 1
+    ? `Permanently delete "${s[0].name}"${s[0].dir ? ' and everything inside it' : ''}?`
+    : `Permanently delete ${n} items${s.some(x => x.dir) ? ' (folders with all their contents)' : ''}?`;
+  const run = async () => {
+    try {
+      const d = await api('/api/admin/host/delete', { method: 'POST', body: JSON.stringify({ paths: s.map(x => x.p) }) });
+      toast(`Deleted ${d.deleted} item(s)${d.failed ? ` · ${d.failed} failed: ${d.errors[0]}` : ''}`, !!d.failed);
+      if (hx.clip) hx.clip.paths = hx.clip.paths.filter(p => !s.some(x => p === x.p || p.startsWith(x.p + '/')));
+      if (hx.clip && !hx.clip.paths.length) hx.clip = null;
+      if (hx.search) hx.search.items = hx.search.items.filter(y => !s.some(x => y.p === x.p || y.p.startsWith(x.p + '/')));
+      hx.sel.clear();
+      hxRefresh();
+    } catch (e) { toast(e.message, true); }
+  };
+  if (mounts) typeConfirmModal('Delete mount point', msg + ' At least one item is a mount point — this erases the contents of that whole disk. This cannot be undone.', 'DELETE', run);
+  else confirmModal('Delete permanently', msg + ' Host files skip the trash — this cannot be undone.', run);
+}
+function hxDownload(s) {
+  if (!s.length) return;
+  if (s.length === 1 && !s[0].dir) location.href = hostEntryUrls(s[0].p).dl;
+  else location.href = '/api/admin/host/zip?' + s.map(x => 'path=' + encodeURIComponent(x.p)).join('&');
+}
+async function hxSearch(q) {
+  hx.search = { q, items: [], loading: true };
+  hx.sel.clear();
+  hxPaint();
   try {
-    const d = await api('/api/admin/host/info?path=' + encodeURIComponent(p));
-    const row = (k, v) => `<span style="color:var(--muted)">${k}</span><span style="word-break:break-all">${v}</span>`;
-    openModal(`${modalHead('Properties')}
-      <div class="modal-body"><div style="display:grid;grid-template-columns:100px 1fr;gap:8px 14px;font-size:13.5px">
-        ${row('Name', esc(d.name))}
-        ${row('Location', esc(p))}
-        ${row('Type', d.dir ? 'Folder' : esc(d.mime_type || 'File'))}
-        ${d.dir ? (d.items !== undefined ? row('Items', d.items) : '') : row('Size', fmtSize(d.size))}
-        ${row('Modified', new Date(d.modified * 1000).toLocaleString())}
-        ${row('Mode', esc(d.mode || '—'))}
-        ${row('Writable', d.writable ? 'yes' : 'no (read-only)')}
-      </div></div>`);
+    const d = await api(`/api/admin/host/search?path=${encodeURIComponent(hx.path)}&q=${encodeURIComponent(q)}${hx.hidden ? '&hidden=1' : ''}`);
+    if (!hx.search || hx.search.q !== q) return;
+    hx.search = { q, items: (d.items || []).map(x => ({ ...x, p: x.path })), truncated: d.truncated };
+  } catch (e) {
+    toast(e.message, true);
+    hx.search = null;
+  }
+  if (state.section === 'admin-host') hxPaint();
+}
+
+/* -- menus -- */
+function hxMenu(x, y) {
+  const s = hxSelItems(), n = s.length, one = n === 1 ? s[0] : null;
+  if (!n) return;
+  const prot = s.some(z => hxProtected(z.p)), ro = hxRO();
+  const e = [];
+  if (n > 1) e.push({ head: true, label: `${n} items selected` });
+  if (one) {
+    if (one.dir) e.push({ label: 'Open', icon: ICONS.folder, fn: () => hxOpen(one) });
+    else e.push({ label: cdFileKind({ name: one.name, mime_type: one.mime_type || '' }) ? 'Preview' : 'Open (download)', icon: ICONS.eye, fn: () => hxOpen(one) });
+    if (hx.search) e.push({ label: 'Open file location', icon: ICONS.folder, fn: () => { hx.selectAfter = one.p; hxGo(hxParent(one.p)); } });
+  }
+  e.push({ label: one && !one.dir ? 'Download' : 'Download as ZIP', icon: one && !one.dir ? ICONS.download : HXI.zip, fn: () => hxDownload(s) });
+  e.push({ label: 'Copy to CloudDrive…', icon: ICONS.cloud, fn: () => hostImportDialog(s.map(z => z.p), one ? one.name : `${n} items`) });
+  e.push('-');
+  if (!prot) e.push({ label: 'Cut', icon: ICONS.cut, fn: () => hxAction('cut') });
+  e.push({ label: 'Copy', icon: ICONS.copy, fn: () => hxAction('copy') });
+  if (one?.dir && hx.clip) e.push({ label: 'Paste into folder', icon: ICONS.paste, fn: () => hxPaste(one.p) });
+  e.push({ label: 'Copy to…', icon: ICONS.copy, fn: () => hxDestDialog('copy', s) });
+  if (!prot) e.push({ label: 'Move to…', icon: ICONS.move, fn: () => hxDestDialog('move', s) });
+  e.push('-');
+  if (one && !prot) e.push({ label: 'Rename', icon: ICONS.rename, fn: () => hxRename(one) });
+  if (one) e.push({ label: 'Copy path', icon: HXI.path, fn: () => copyText(one.p, 'Path copied') });
+  if (!prot) e.push({ label: 'Delete', icon: ICONS.trash, danger: true, fn: () => hxDelete(s) });
+  e.push('-');
+  e.push({ label: 'Properties', icon: ICONS.info, fn: () => hxProps(s) });
+  if (ro && !hx.search) e.unshift({ head: true, label: 'Read-only location' });
+  ctxMenu(x, y, e);
+}
+function hxBgMenu(x, y, more) {
+  if (hx.path === null) return;
+  const ro = hxRO();
+  const e = [];
+  if (!ro && !more) {
+    e.push({ label: 'New folder', icon: HXI.newFolder, fn: () => hxNew(true) });
+    e.push({ label: 'New file', icon: HXI.newFile, fn: () => hxNew(false) });
+    e.push({ label: 'Upload files…', icon: ICONS.upload, fn: () => $('#hx-file').click() });
+    if (hx.clip) e.push({ label: `Paste ${hx.clip.paths.length} item(s)`, icon: ICONS.paste, fn: () => hxPaste(hx.path) });
+    e.push('-');
+  }
+  e.push({ label: 'Select all', icon: ICONS.copy, fn: hxSelectAll });
+  e.push({ label: hx.hidden ? 'Hide hidden files' : 'Show hidden files', icon: ICONS.eye, fn: () => {
+    hx.hidden = !hx.hidden;
+    localStorage.setItem('cd_hhidden', hx.hidden ? '1' : '0');
+    hxPaintBody(); hxPaintStatus();
+  } });
+  if (hx.clip) e.push({ label: 'Clear clipboard', icon: ICONS.x, fn: () => { hx.clip = null; hxPaintBody(); hxSelPaint(); } });
+  e.push({ label: 'Copy current path', icon: HXI.path, fn: () => copyText(hx.path, 'Path copied') });
+  e.push({ label: 'Refresh', icon: ICONS.retry, fn: () => hxRefresh(true) });
+  e.push('-');
+  e.push({ label: 'Folder properties', icon: ICONS.info, fn: () => hxProps([]) });
+  ctxMenu(x, y, e);
+}
+
+/* -- drag & drop -- */
+function hxDropTarget(el, getDest) {
+  el.addEventListener('dragover', e => {
+    const t = [...(e.dataTransfer?.types || [])];
+    if (!t.includes('application/x-cd-host') && !t.includes('Files')) return;
+    if (getDest() == null) return;
+    e.preventDefault(); e.stopPropagation();
+    e.dataTransfer.dropEffect = t.includes('Files') || e.ctrlKey || e.altKey ? 'copy' : 'move';
+    el.classList.add('hx-drop');
+  });
+  el.addEventListener('dragleave', e => { if (!el.contains(e.relatedTarget)) el.classList.remove('hx-drop'); });
+  el.addEventListener('drop', e => {
+    el.classList.remove('hx-drop');
+    const dest = getDest();
+    if (dest == null) return;
+    e.preventDefault(); e.stopPropagation();
+    const raw = e.dataTransfer.getData('application/x-cd-host');
+    if (raw) {
+      const paths = JSON.parse(raw).filter(p => p !== dest && hxParent(p) !== dest);
+      if (paths.length) hxTransfer(e.ctrlKey || e.altKey ? 'copy' : 'move', paths, dest);
+      return;
+    }
+    const entries = [...(e.dataTransfer.items || [])].filter(i => i.kind === 'file').map(i => i.webkitGetAsEntry?.());
+    const files = [...e.dataTransfer.files].filter((f, i) => !entries[i]?.isDirectory);
+    if (files.length < e.dataTransfer.files.length) toast('Folders can’t be uploaded by drag & drop — files only', true);
+    if (files.length) hxUpload(files, dest);
+  });
+}
+
+/* -- conflict prompt / transfer / upload -- */
+// resolves 'rename' | 'overwrite' | 'skip', or null when cancelled
+async function hxAskConflict(dest, entries) {
+  let names;
+  try {
+    names = dest === hx.path && !hx.search ? hx.items.map(x => x.name)
+      : ((await api('/api/admin/host?path=' + encodeURIComponent(dest))).items || []).map(x => x.name);
+  } catch { return 'rename'; }
+  const have = new Set(names);
+  const clash = entries.filter(x => have.has(x.name) && (!x.src || hxJoin(dest, x.name) !== x.src)).map(x => x.name);
+  if (!clash.length) return 'rename';
+  return new Promise(res => {
+    let done = false;
+    const bd = openModal(`${modalHead('Replace or keep both?')}
+      <div class="modal-body">
+        <p style="color:var(--muted);margin-bottom:10px">${clash.length} item(s) with the same name already exist in <b style="color:var(--text)">${esc(dest)}</b>:</p>
+        <ul class="hx-clash">${clash.slice(0, 6).map(n => `<li>${esc(n)}</li>`).join('')}${clash.length > 6 ? `<li>…and ${clash.length - 6} more</li>` : ''}</ul>
+      </div>
+      <div class="modal-foot">
+        <button class="btn modal-x">Cancel</button>
+        <button class="btn" data-m="skip">Skip these</button>
+        <button class="btn" data-m="rename">Keep both</button>
+        <button class="btn btn-danger" data-m="overwrite">Replace</button>
+      </div>`);
+    $$('[data-m]', bd).forEach(b => b.onclick = () => { done = true; bd.close(); res(b.dataset.m); });
+    const mo = new MutationObserver(() => { if (!bd.isConnected) { mo.disconnect(); if (!done) res(null); } });
+    mo.observe(bd.parentNode, { childList: true });
+  });
+}
+async function hxTransfer(mode, paths, dest, after) {
+  const conflict = await hxAskConflict(dest, paths.map(p => ({ name: hxBase(p), src: p })));
+  if (!conflict) return;
+  const verb = mode === 'move' ? 'Moved' : 'Copied';
+  const label = paths.length === 1 ? `"${hxBase(paths[0])}"` : `${paths.length} items`;
+  const fin = () => {
+    after?.();
+    if (hx.search) hx.search = null;
+    hxRefresh(true);
+  };
+  try {
+    const r = await api('/api/admin/host/' + mode, { method: 'POST', body: JSON.stringify({ paths, dest, conflict }) });
+    if (r.status === 'running' || r.status === 'scanning') {
+      trackHostJob(r.job_id, `${mode === 'move' ? 'Moving' : 'Copying'} ${label} → ${dest}`, verb, fin);
+    } else {
+      hxJobToast(r, verb);
+      fin();
+    }
   } catch (e) { toast(e.message, true); }
 }
+function hxJobToast(d, verb) {
+  if (d.status === 'cancelled') { toast(`${verb.replace(/ed$/, '')} cancelled`, true); return; }
+  const err = d.failed ? ` · ${d.failed} failed${d.errors?.[0] ? ': ' + d.errors[0].error : ''}` : '';
+  toast(`${verb} ${d.done_items} item(s)${err}`, !!d.failed);
+}
+async function hxUpload(files, dest) {
+  files = [...files];
+  if (!files.length || dest == null) return;
+  const mode = await hxAskConflict(dest, files.map(f => ({ name: f.name })));
+  if (!mode) return;
+  let host = $('#imp-cards');
+  if (!host) { host = document.createElement('div'); host.id = 'imp-cards'; document.body.appendChild(host); }
+  const card = document.createElement('div');
+  card.className = 'imp-card';
+  card.innerHTML = `<div class="up-title" style="display:flex;justify-content:space-between;align-items:center;gap:8px">
+      <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">Uploading to ${esc(dest)}</span>
+      <button class="icon-btn imp-x" title="Cancel" style="flex:none">${ICONS.x}</button></div>
+    <div class="progress"><div style="width:0%"></div></div>
+    <div class="slabel imp-sub" style="margin-top:7px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis"></div>`;
+  host.appendChild(card);
+  const bar = $('.progress > div', card), sub = $('.imp-sub', card);
+  let aborted = false, xhr = null, ok = 0, fail = 0, lastErr = '', doneBytes = 0;
+  const total = files.reduce((a, f) => a + f.size, 0) || 1;
+  $('.imp-x', card).onclick = () => { aborted = true; xhr?.abort(); };
+  for (let i = 0; i < files.length && !aborted; i++) {
+    const f = files[i];
+    sub.textContent = `${i + 1}/${files.length} · ${f.name}`;
+    await new Promise(res => {
+      xhr = new XMLHttpRequest();
+      xhr.open('POST', `/api/admin/host/upload?path=${encodeURIComponent(dest)}&conflict=${mode}`);
+      xhr.upload.onprogress = e => { bar.style.width = Math.min(100, (doneBytes + e.loaded) / total * 100) + '%'; };
+      xhr.onload = () => {
+        if (xhr.status < 300) ok++;
+        else { fail++; try { lastErr = JSON.parse(xhr.responseText).error; } catch { lastErr = 'HTTP ' + xhr.status; } }
+        res();
+      };
+      xhr.onerror = () => { fail++; lastErr = 'network error'; res(); };
+      xhr.onabort = () => res();
+      const fd = new FormData();
+      fd.append('file', f, f.name);
+      xhr.send(fd);
+    });
+    doneBytes += f.size;
+  }
+  card.remove();
+  if (aborted) toast(`Upload cancelled · ${ok} uploaded`, true);
+  else toast(`Uploaded ${ok} file(s)${fail ? ` · ${fail} failed: ${lastErr}` : ''}`, !!fail);
+  hxRefresh(true);
+}
+
+/* -- dialogs -- */
+function hxDestDialog(mode, s) {
+  let cur = hx.path ?? '/';
+  const paths = s.map(x => x.p);
+  const title = `${mode === 'move' ? 'Move' : 'Copy'} ${s.length === 1 ? '"' + s[0].name + '"' : s.length + ' items'}`;
+  const bd = openModal(`${modalHead(title)}
+    <div class="modal-body">
+      <div class="hx-chips" id="hd-places"></div>
+      <div id="hd-crumbs" class="breadcrumbs" style="margin:8px 0"></div>
+      <div id="hd-list" class="hx-pick"></div>
+    </div>
+    <div class="modal-foot">
+      <button class="btn" id="hd-new" style="margin-right:auto">${HXI.newFolder} New folder</button>
+      <button class="btn modal-x">Cancel</button>
+      <button class="btn btn-primary" id="hd-go">${mode === 'move' ? 'Move here' : 'Copy here'}</button>
+    </div>`, { width: 560 });
+  const P = hx.places || { disks: [], drives: [] };
+  const places = [...P.disks.map(d => ({ p: d.path, l: d.system ? 'System (/)' : d.label })),
+    ...P.drives.filter(d => d.mount_path).map(d => ({ p: d.mount_path, l: d.name }))];
+  $('#hd-places', bd).innerHTML = places.map(x => `<button class="btn hx-chip" data-p="${esc(x.p)}">${HXI.disk}${esc(x.l)}</button>`).join('');
+  $$('.hx-chip', bd).forEach(b => b.onclick = () => { cur = b.dataset.p; render(); });
+  const listEl = $('#hd-list', bd), crEl = $('#hd-crumbs', bd), go = $('#hd-go', bd);
+  async function render() {
+    const segs = cur.split('/').filter(Boolean);
+    const drives = cur.startsWith('/drives');
+    let acc = '';
+    crEl.innerHTML = (drives ? '' : `<span class="crumb${segs.length ? '' : ' current'}" data-p="/">/</span>`) +
+      segs.map((sg, i) => { acc += '/' + sg; return `${i || !drives ? '<span class="sep">›</span>' : ''}<span class="crumb${i === segs.length - 1 ? ' current' : ''}" data-p="${esc(acc)}">${esc(sg)}</span>`; }).join('');
+    $$('.crumb', crEl).forEach(el => el.onclick = () => { cur = el.dataset.p; render(); });
+    listEl.innerHTML = '<div class="hx-pick-msg">Loading…</div>';
+    // can't drop a folder into itself or a descendant
+    const bad = paths.some(p => cur === p || cur.startsWith(p + '/')) || (mode === 'move' && paths.every(p => hxParent(p) === cur));
+    go.disabled = bad;
+    try {
+      const d = await api('/api/admin/host?path=' + encodeURIComponent(cur));
+      cur = d.path;
+      if (d.read_only) go.disabled = true;
+      const dirs = (d.items || []).filter(x => x.dir && (hx.hidden || !x.name.startsWith('.')));
+      listEl.innerHTML = (d.read_only ? '<div class="hx-pick-msg">Read-only location</div>' : '') + (dirs.length
+        ? dirs.map(x => `<div class="hx-pick-row" data-n="${esc(x.name)}">${ICONS.folder}<span>${esc(x.name)}</span></div>`).join('')
+        : '<div class="hx-pick-msg">No subfolders</div>');
+      $$('.hx-pick-row', listEl).forEach(el => el.onclick = () => { cur = hxJoin(cur, el.dataset.n); render(); });
+    } catch (e) {
+      listEl.innerHTML = `<div class="hx-pick-msg" style="color:var(--danger)">${esc(e.message)}</div>`;
+      go.disabled = true;
+    }
+  }
+  $('#hd-new', bd).onclick = () => promptModal('New folder', 'Name', 'New folder', async v => {
+    try {
+      await api('/api/admin/host/mkdir', { method: 'POST', body: JSON.stringify({ path: cur, name: v }) });
+      cur = hxJoin(cur, v);
+      render();
+    } catch (e) { toast(e.message, true); }
+  });
+  go.onclick = () => { bd.close(); hxTransfer(mode, paths, cur); };
+  render();
+}
+async function hxProps(s) {
+  if (!s.length) s = [{ p: hx.path, name: hxBase(hx.path), dir: true }];
+  const row = (k, v) => `<span class="hp-k">${k}</span><span class="hp-v">${v}</span>`;
+  if (s.length > 1) {
+    const files = s.filter(x => !x.dir), dirs = s.filter(x => x.dir);
+    const fileBytes = files.reduce((a, x) => a + x.size, 0);
+    const bd = openModal(`${modalHead('Properties')}
+      <div class="modal-body"><div class="hx-props">
+        ${row('Selection', `${s.length} items · ${files.length} file(s), ${dirs.length} folder(s)`)}
+        ${row('Location', esc(hx.search ? 'multiple folders' : hx.path))}
+        ${row('Total size', `<span id="hp-size">${dirs.length ? 'Calculating…' : hxSize(fileBytes) + ` (${fileBytes.toLocaleString()} bytes)`}</span>`)}
+      </div></div>`);
+    if (dirs.length) {
+      const infos = await Promise.all(dirs.map(x => api('/api/admin/host/info?deep=1&path=' + encodeURIComponent(x.p)).catch(() => null)));
+      let total = fileBytes, nf = files.length, nd = dirs.length, partial = false;
+      infos.forEach(d => { if (d) { total += d.total_size || 0; nf += d.files || 0; nd += d.folders || 0; partial ||= d.partial; } });
+      const el = $('#hp-size', bd);
+      if (el) el.textContent = `${hxSize(total)} (${total.toLocaleString()} bytes) · ${nf.toLocaleString()} files, ${nd.toLocaleString()} folders${partial ? ' — partial, timed out' : ''}`;
+    }
+    return;
+  }
+  const p = s[0].p;
+  let d;
+  try { d = await api('/api/admin/host/info?path=' + encodeURIComponent(p)); }
+  catch (e) { toast(e.message, true); return; }
+  const ts = t => t ? new Date(t * 1000).toLocaleString() : '—';
+  const owner = d.uid !== undefined ? `${esc(d.owner || '?')} (${d.uid}) : ${esc(d.group || '?')} (${d.gid})` : '—';
+  const bd = openModal(`${modalHead('Properties')}
+    <div class="modal-body">
+      <div class="hx-props-head">${fileIcon({ name: d.name, is_folder: d.dir, mime_type: d.mime_type || '' })}<b>${esc(d.name || '/')}</b></div>
+      <div class="hx-props">
+        ${row('Type', d.dir ? 'Folder' : esc(d.mime_type || hxType({ name: d.name })))}
+        ${row('Location', esc(hxParent(p)))}
+        ${d.dir ? row('Size', `<span id="hp-size">Calculating…</span>`) : row('Size', `${hxSize(d.size)} (${d.size.toLocaleString()} bytes)`)}
+        ${d.dir && d.items !== undefined ? row('Contains', `${d.items} direct item(s)`) : ''}
+        ${d.link_target ? row('Link target', esc(d.link_target)) : ''}
+        <span class="hp-sep"></span><span class="hp-sep"></span>
+        ${row('Modified', ts(d.modified))}
+        ${row('Accessed', ts(d.accessed))}
+        ${row('Changed', ts(d.changed))}
+        <span class="hp-sep"></span><span class="hp-sep"></span>
+        ${row('Owner', owner)}
+        ${row('Permissions', `<code>${esc(d.perm || '')}</code> ${esc(d.mode || '')}`)}
+        ${row('Writable', d.writable ? 'Yes' : 'No')}
+        ${row('Disk', d.disk_total ? `${fmtSize(d.disk_free)} free of ${fmtSize(d.disk_total)}${d.read_only ? ' · read-only filesystem' : ''}` : '—')}
+      </div>
+    </div>
+    <div class="modal-foot">
+      <button class="btn" id="hp-copy" style="margin-right:auto">${HXI.path} Copy path</button>
+      <button class="btn btn-primary modal-x">Close</button>
+    </div>`, { width: 520 });
+  $('#hp-copy', bd).onclick = () => copyText(p, 'Path copied');
+  if (d.dir) {
+    try {
+      const x = await api('/api/admin/host/info?deep=1&path=' + encodeURIComponent(p));
+      const el = $('#hp-size', bd);
+      if (el) el.textContent = `${hxSize(x.total_size)} (${(x.total_size || 0).toLocaleString()} bytes) · ${x.files.toLocaleString()} files, ${x.folders.toLocaleString()} folders${x.partial ? ' — partial, timed out' : ''}`;
+    } catch { const el = $('#hp-size', bd); if (el) el.textContent = '—'; }
+  }
+}
+
+// explorer shortcuts (active only on the File explorer page)
+document.addEventListener('keydown', e => {
+  if (lbItems || state.section !== 'admin-host' || !state.user || hx.path === null && !e.altKey) return;
+  if ($('.modal-backdrop') || ctxEl) return;
+  if (e.target.closest('input, textarea, select, [contenteditable]')) return;
+  const mod = e.ctrlKey || e.metaKey, k = e.key.toLowerCase();
+  const can = act => { const b = $(`#hx-actions [data-act="${act}"]`); return b && !b.disabled; };
+  const s = hxSelItems();
+  let handled = true;
+  if (mod && e.shiftKey && k === 'n' && can('newfolder')) hxNew(true);
+  else if (mod && k === 'a') hxSelectAll();
+  else if (mod && k === 'c' && can('copy')) hxAction('copy');
+  else if (mod && k === 'x' && can('cut')) hxAction('cut');
+  else if (mod && k === 'v' && can('paste')) hxAction('paste');
+  else if (mod && k === 'f') $('#hx-q')?.focus();
+  else if (e.key === 'F2' && can('rename')) hxAction('rename');
+  else if (e.key === 'Delete' && can('delete')) hxAction('delete');
+  else if (e.key === 'Enter' && s.length === 1) hxOpen(s[0]);
+  else if (e.key === 'Backspace' || (e.altKey && e.key === 'ArrowUp')) hxUp();
+  else if (e.altKey && e.key === 'ArrowLeft') hxBack();
+  else if (e.altKey && e.key === 'ArrowRight') hxFwd();
+  else if (e.key === 'Escape') hxSelClear();
+  else if (!e.altKey && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) hxArrow(e.key === 'ArrowDown' ? 1 : -1, e.shiftKey);
+  else handled = false;
+  if (handled) e.preventDefault();
+});
+
 // copy host/drive files & folders into CloudDrive (sources are read-only,
 // so this is an import — the host copy is left untouched)
-async function hostImportDialog(srcPath, srcName) {
+async function hostImportDialog(srcPaths, srcName) {
+  if (!Array.isArray(srcPaths)) srcPaths = [srcPaths];
   const crumbs = []; // {id: folderId|null, name}
   const bd = openModal(`${modalHead('Copy to CloudDrive')}
     <div class="modal-body">
@@ -2527,7 +3358,7 @@ async function hostImportDialog(srcPath, srcName) {
     try {
       const d = await api('/api/admin/host/import', {
         method: 'POST',
-        body: JSON.stringify({ paths: [srcPath], parent_id: dest }),
+        body: JSON.stringify({ paths: srcPaths, parent_id: dest }),
       });
       bd.close();
       trackImport(d.job_id, srcName);
@@ -2538,8 +3369,8 @@ async function hostImportDialog(srcPath, srcName) {
   };
   render();
 }
-// floating progress card for a host/drive import job; polls until done
-function trackImport(jobId, label) {
+// floating progress card for a host job (import / copy / move); polls until done
+function trackHostJob(jobId, title, verb, onDone) {
   let host = $('#imp-cards');
   if (!host) {
     host = document.createElement('div');
@@ -2549,169 +3380,39 @@ function trackImport(jobId, label) {
   const card = document.createElement('div');
   card.className = 'imp-card';
   card.innerHTML = `<div class="up-title" style="display:flex;justify-content:space-between;align-items:center;gap:8px">
-      <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">Copying ${esc(label)}</span>
+      <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(title)}</span>
       <button class="icon-btn imp-x" title="Cancel" style="flex:none">${ICONS.x}</button></div>
     <div class="progress"><div style="width:0%"></div></div>
     <div class="slabel imp-sub" style="margin-top:7px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">Scanning…</div>`;
   host.appendChild(card);
   const barEl = $('.progress > div', card), sub = $('.imp-sub', card);
   $('.imp-x', card).onclick = () =>
-    api(`/api/admin/host/import/${jobId}/cancel`, { method: 'POST' }).catch(() => {});
+    api(`/api/admin/host/jobs/${jobId}/cancel`, { method: 'POST' }).catch(() => {});
   const timer = setInterval(poll, 700);
   poll();
   async function poll() {
     let d;
-    try { d = await api(`/api/admin/host/import/${jobId}`); }
+    try { d = await api(`/api/admin/host/jobs/${jobId}`); }
     catch { clearInterval(timer); card.remove(); return; }
     if (d.status === 'scanning') { sub.textContent = 'Scanning…'; return; }
-    const pct = d.total_bytes ? Math.min(100, d.done_bytes / d.total_bytes * 100) : 0;
+    const pct = d.total_bytes ? Math.min(100, d.done_bytes / d.total_bytes * 100)
+      : d.total_items ? d.done_items / d.total_items * 100 : 0;
     barEl.style.width = pct + '%';
     sub.textContent = `${d.done_items}/${d.total_items} items · ${fmtSize(d.done_bytes)} / ${fmtSize(d.total_bytes)}`
       + (d.current ? ` · ${d.current}` : '');
     if (d.status !== 'running') {
       clearInterval(timer);
       card.remove();
-      if (d.status === 'cancelled') toast('Import cancelled', true);
-      else toast(`Imported ${d.done_items} item(s)${d.failed ? `, ${d.failed} skipped/failed` : ''}`, !!d.failed);
-      if (state.section === 'drive') loadFolder(state.folderId);
+      hxJobToast(d, verb);
+      onDone?.();
     }
   }
 }
-async function renderHost() {
-  const c = $('#content');
-  const path = state.hostPath ?? '/';
-  c.innerHTML = '<div class="empty-state">Loading…</div>';
-  try {
-    const d = await api('/api/admin/host?path=' + encodeURIComponent(path));
-    state.hostPath = d.path;
-    const segs = d.path.split('/').filter(Boolean);
-    const rootP = d.root === '/drives' ? '/drives' : '/';
-    let crumbs = `<span class="crumb" data-p="${rootP}">${esc(d.root)}</span>`;
-    segs.forEach((s, i) => {
-      const p = '/' + segs.slice(0, i + 1).join('/');
-      crumbs += `<span class="sep">›</span><span class="crumb${i === segs.length - 1 ? ' current' : ''}" data-p="${esc(p)}">${esc(s)}</span>`;
-    });
-    const disks = ((await api('/api/admin/disks')).items || [])
-      .filter(x => x.path !== d.root && x.path.startsWith(d.root + '/'));
-    const drives = ((await api('/api/admin/host/drives').catch(() => ({ items: [] }))).items || []);
-    // lightbox nav list — every previewable file in this dir, in listing order
-    const lbList = d.items
-      .filter(h => !h.dir && cdFileKind({ name: h.name, mime_type: h.mime_type || '' }) !== '')
-      .map(h => {
-        const hp = (d.path === '/' ? '' : d.path) + '/' + h.name;
-        const u = hostEntryUrls(hp);
-        return { hpath: hp, name: h.name, mime_type: h.mime_type || '', size: h.size,
-                 publicSrc: u.raw, publicDl: u.dl, publicStream: u.stream };
-      });
-    const rows = d.items.map(h => {
-      const p = (d.path === '/' ? '' : d.path) + '/' + h.name;
-      const f = { name: h.name, is_folder: h.dir, mime_type: h.mime_type || '' };
-      const viewable = !h.dir && cdFileKind({ name: h.name, mime_type: h.mime_type || '' }) !== '';
-      return `<div class="file-row${h.dir ? ' hdir' : ''}" data-p="${esc(p)}" data-dir="${h.dir ? 1 : 0}"
-          data-view="${viewable ? 1 : 0}" style="grid-template-columns:34px 1fr 110px 150px 140px">
-        <span class="ficon">${fileIcon(f)}</span>
-        <span class="fname">${esc(h.name)}${h.mount ? ' <span class="pill viewer">mount</span>' : ''}</span>
-        <span class="fcell">${h.dir ? '—' : fmtSize(h.size)}</span>
-        <span class="fcell">${new Date(h.modified * 1000).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })}</span>
-        <span style="display:flex;gap:2px">
-          ${viewable ? `<button class="icon-btn h-view" title="Preview">${ICONS.eye}</button>` : ''}
-          ${h.dir ? '' : `<button class="icon-btn h-dl" title="Download">${ICONS.download}</button>`}
-          <button class="icon-btn h-imp" title="Copy to CloudDrive…">${ICONS.upload}</button>
-          <button class="icon-btn h-dots" title="More actions">${ICONS.dots}</button>
-        </span>
-      </div>`;
-    }).join('');
-    c.innerHTML = `
-      <div class="section-title" style="display:flex;align-items:center;gap:8px">
-        <span class="breadcrumbs" style="flex:1">${crumbs}</span>
-        <button class="icon-btn" id="h-up" title="Up" ${d.path === '/' ? 'disabled' : ''}>${ICONS.chevL}</button>
-      </div>
-      ${drives.length ? `<div class="drive-cards">${drives.map(x => {
-        const status = x.host_path ? `mounted on host` : x.mount_path ? 'mounted' : 'not mounted';
-        const open = p => `<button class="btn drv-open" data-p="${esc(p)}">Open</button>`;
-        const btns = x.mount_path ? open(x.mount_path) + `<button class="btn drv-umount" data-n="${esc(x.name)}">Unmount</button>`
-          : x.host_path ? open(x.host_path)
-          : `<button class="btn btn-primary drv-mount" data-n="${esc(x.name)}">Mount</button>`;
-        return `<div class="drive-card">
-          <svg viewBox="0 0 24 24" class="dc-icon"><path fill="currentColor" d="M6 2h12l4 6v12a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V8l4-6zm.9 2L4.6 8h14.8l-2.3-4H6.9zM12 11a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7z"/></svg>
-          <div class="dc-meta">
-            <div class="dc-name">${esc(x.name)}${x.model ? ' · ' + esc(x.model) : ''}</div>
-            <div class="slabel">${fmtSize(x.size)} · ${x.external ? 'USB' : 'internal'} · ${status}</div>
-          </div>
-          <div style="display:flex;gap:6px;flex-shrink:0">${btns}</div>
-        </div>`;
-      }).join('')}</div>` : ''}
-      ${disks.length ? `<div class="host-drives">${disks.map(x => {
-        const rel = x.path.slice(d.root.length) || '/';
-        return `<button class="btn host-drive" data-p="${esc(rel)}" title="${esc(x.source)} · ${esc(x.fs_type)}">
-          <svg viewBox="0 0 24 24" style="width:16px;height:16px;vertical-align:-3px"><path fill="currentColor" d="M6 2h12l4 6v12a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V8l4-6zm.9 2L4.6 8h14.8l-2.3-4H6.9zM12 11a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7z"/></svg>
-          ${esc(rel)} <span class="slabel">${fmtSize(x.free)} free</span></button>`;
-      }).join('')}</div>` : ''}
-      <div class="file-table">
-        <div class="file-row head" style="grid-template-columns:34px 1fr 110px 150px 140px">
-          <span></span><span>Name</span><span>Size</span><span>Modified</span><span></span></div>
-        ${rows || `<div class="empty-state" style="padding:40px 20px"><h3>Empty directory</h3></div>`}
-      </div>
-      <p class="slabel" style="margin-top:10px">Read-only browse of the host filesystem mounted at ${esc(d.root)}</p>`;
-    $$('.crumb', c).forEach(el => el.onclick = () => { state.hostPath = el.dataset.p; renderHost(); });
-    $$('.host-drive', c).forEach(b => b.onclick = () => { state.hostPath = b.dataset.p; renderHost(); });
-    $$('.drv-open', c).forEach(b => b.onclick = () => { state.hostPath = b.dataset.p; renderHost(); });
-    $$('.drv-mount', c).forEach(b => b.onclick = async () => {
-      b.disabled = true; b.textContent = 'Mounting…';
-      try {
-        const r = await api('/api/admin/host/drives/mount', { method: 'POST', body: JSON.stringify({ name: b.dataset.n }) });
-        toast(`Mounted at ${r.mount_path}`);
-        state.hostPath = r.mount_path;
-      } catch (e) { toast(e.message, true); b.disabled = false; b.textContent = 'Mount'; }
-      renderHost();
-    });
-    $$('.drv-umount', c).forEach(b => b.onclick = async () => {
-      try {
-        await api('/api/admin/host/drives/unmount', { method: 'POST', body: JSON.stringify({ name: b.dataset.n }) });
-        toast('Unmounted');
-        const mnt = '/drives/' + b.dataset.n;
-        if (state.hostPath === mnt || state.hostPath?.startsWith(mnt + '/')) state.hostPath = '/drives';
-      } catch (e) { toast(e.message, true); }
-      renderHost();
-    });
-    $('#h-up', c).onclick = () => { state.hostPath = d.parent; renderHost(); };
-    $$('.file-row[data-p]', c).forEach(row => {
-      const p = row.dataset.p;
-      const h = d.items.find(x => (d.path === '/' ? '' : d.path) + '/' + x.name === p);
-      row.oncontextmenu = e => { e.preventDefault(); hostCtxMenu(e.clientX, e.clientY, h, p, lbList); };
-      const dots = $('.h-dots', row);
-      dots.onclick = e => {
-        e.stopPropagation();
-        const r = dots.getBoundingClientRect();
-        hostCtxMenu(r.left, r.bottom + 4, h, p, lbList);
-      };
-      if (row.dataset.dir === '1') {
-        row.style.cursor = 'pointer';
-        row.onclick = () => { state.hostPath = p; renderHost(); };
-      } else {
-        row.onclick = e => {
-          if (e.target.closest('button')) return;
-          const li = lbList.findIndex(x => x.hpath === p);
-          if (li >= 0) hostPreview(lbList, li);
-          else location.href = hostEntryUrls(p).dl;
-        };
-        const v = $('.h-view', row), dn = $('.h-dl', row), im = $('.h-imp', row);
-        if (v) v.onclick = e => { e.stopPropagation(); hostPreview(lbList, lbList.findIndex(x => x.hpath === p)); };
-        if (dn) dn.onclick = e => { e.stopPropagation(); location.href = hostEntryUrls(p).dl; };
-        if (im) im.onclick = e => { e.stopPropagation(); hostImportDialog(p, h.name); };
-      }
-    });
-  } catch (err) {
-    // stale path (drive unmounted, host dir removed) — fall back to root
-    if (state.hostPath && state.hostPath !== '/') {
-      state.hostPath = '/';
-      renderHost();
-      return;
-    }
-    c.innerHTML = `<div class="empty-state"><h3>${esc(err.message)}</h3></div>`;
-  }
+function trackImport(jobId, label) {
+  trackHostJob(jobId, `Copying ${label} to CloudDrive`, 'Imported', () => {
+    if (state.section === 'drive') loadFolder(state.folderId);
+  });
 }
-
 /* ---------------- boot ---------------- */
 (async function boot() {
   try {
