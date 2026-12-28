@@ -28,13 +28,12 @@ func main() {
 	}
 	defer store.Close()
 
-	if err := os.MkdirAll(store.StorageDir(), 0o755); err != nil {
-		log.Fatalf("storage dir: %v", err)
-	}
-
 	if err := store.SeedAdmin(envOr("ADMIN_USER", "admin"), envOr("ADMIN_PASS", "admin123")); err != nil {
 		log.Fatalf("seed admin: %v", err)
 	}
+
+	// remount storage drives, find files left in earlier storage folders
+	go store.watchStorage()
 
 	s := &Server{store: store, tgWake: make(chan struct{}, 1)}
 	// requeue downloads interrupted by a restart; partial files resume
@@ -59,6 +58,9 @@ func main() {
 	mux.HandleFunc("POST /api/login", s.handleLogin)
 	mux.HandleFunc("POST /api/logout", s.handleLogout)
 	mux.HandleFunc("GET /api/me", s.handleMe)
+	mux.HandleFunc("POST /api/me/password", s.requireAuth(s.handleChangePassword))
+	mux.HandleFunc("POST /api/password-reset/request", s.handleResetRequest)
+	mux.HandleFunc("POST /api/password-reset", s.handleResetPassword)
 
 	// Files & folders
 	mux.HandleFunc("GET /api/files", s.requireAuth(s.handleListFiles))
@@ -98,6 +100,7 @@ func main() {
 	mux.HandleFunc("DELETE /api/links/{id}", s.requireAuth(s.handleDeleteLink))
 	mux.HandleFunc("GET /api/cdn", s.requireDeveloper(s.handleCDNList))
 	mux.HandleFunc("POST /api/cdn", s.requireDeveloper(s.handleCDNUpload))
+	mux.HandleFunc("GET /api/cdn/{id}/stream", s.requireDeveloper(s.handleCDNStream))
 	mux.HandleFunc("DELETE /api/cdn/{id}", s.requireDeveloper(s.handleCDNDelete))
 	mux.HandleFunc("POST /api/cdn/folders", s.requireDeveloper(s.handleCDNCreateFolder))
 	mux.HandleFunc("DELETE /api/cdn/folders/{id}", s.requireDeveloper(s.handleCDNDeleteFolder))
@@ -139,12 +142,22 @@ func main() {
 	mux.HandleFunc("POST /api/admin/users", s.requireAdmin(s.handleCreateUser))
 	mux.HandleFunc("PATCH /api/admin/users/{id}", s.requireAdmin(s.handleUpdateUser))
 	mux.HandleFunc("DELETE /api/admin/users/{id}", s.requireAdmin(s.handleDeleteUser))
+	mux.HandleFunc("POST /api/admin/users/{id}/reset-link", s.requireAdmin(s.handleCreateResetLink))
+	mux.HandleFunc("DELETE /api/admin/users/{id}/reset-request", s.requireAdmin(s.handleDismissReset))
 	mux.HandleFunc("GET /api/admin/settings", s.requireAdmin(s.handleAdminSettings))
 	mux.HandleFunc("PUT /api/admin/settings", s.requireAdmin(s.handleUpdateSettings))
 	mux.HandleFunc("GET /api/admin/stats", s.requireAdmin(s.handleStats))
 	mux.HandleFunc("GET /api/admin/users/{id}/files", s.requireAdmin(s.handleAdminUserFiles))
 	mux.HandleFunc("GET /api/admin/storage", s.requireAdmin(s.handleStorageInfo))
-	mux.HandleFunc("PUT /api/admin/storage", s.requireAdmin(s.handleSetStorage))
+	mux.HandleFunc("PUT /api/admin/storage", s.requireAdmin(s.handleSetStorageMode))
+	mux.HandleFunc("POST /api/admin/storage/locations", s.requireAdmin(s.handleAddLocation))
+	mux.HandleFunc("PATCH /api/admin/storage/locations/{id}", s.requireAdmin(s.handleUpdateLocation))
+	mux.HandleFunc("DELETE /api/admin/storage/locations/{id}", s.requireAdmin(s.handleRemoveLocation))
+	mux.HandleFunc("POST /api/admin/storage/locations/{id}/move", s.requireAdmin(s.handleMoveLocation))
+	mux.HandleFunc("POST /api/admin/storage/move/cancel", s.requireAdmin(s.handleCancelMove))
+	mux.HandleFunc("POST /api/admin/storage/recover", s.requireAdmin(s.handleRecover))
+	mux.HandleFunc("POST /api/admin/storage/recover/cancel", s.requireAdmin(s.handleCancelRecover))
+	mux.HandleFunc("POST /api/admin/storage/restore/{kind}/{id}", s.requireAdmin(s.handleRestoreMissing))
 	mux.HandleFunc("GET /api/admin/disks", s.requireAdmin(s.handleListDisks))
 	mux.HandleFunc("GET /api/admin/host", s.requireAdmin(s.handleHostList))
 	mux.HandleFunc("GET /api/admin/host/raw", s.requireAdmin(s.handleHostRaw))
@@ -154,6 +167,8 @@ func main() {
 	mux.HandleFunc("GET /api/admin/host/import/{id}", s.requireAdmin(s.handleHostImportStatus))
 	mux.HandleFunc("POST /api/admin/host/import/{id}/cancel", s.requireAdmin(s.handleHostImportCancel))
 	mux.HandleFunc("GET /api/admin/host/info", s.requireAdmin(s.handleHostInfo))
+	mux.HandleFunc("GET /api/admin/host/usage", s.requireAdmin(s.handleHostUsage))
+	mux.HandleFunc("GET /api/admin/host/hash", s.requireAdmin(s.handleHostHash))
 	mux.HandleFunc("POST /api/admin/host/rename", s.requireAdmin(s.handleHostRename))
 	mux.HandleFunc("POST /api/admin/host/delete", s.requireAdmin(s.handleHostDelete))
 	mux.HandleFunc("POST /api/admin/host/move", s.requireAdmin(s.handleHostMove))

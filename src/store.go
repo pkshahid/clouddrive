@@ -21,10 +21,11 @@ import (
 )
 
 type Store struct {
-	db         *sql.DB
-	dataDir    string
-	storageDir string
-	storageMu  sync.RWMutex
+	db        *sql.DB
+	dataDir   string
+	storageMu sync.Mutex // serialises blob removal, relocation and indexing
+	move      storageMove
+	recovery  recoveryJob
 }
 
 type User struct {
@@ -35,6 +36,8 @@ type User struct {
 	Status      string    `json:"status"`
 	CreatedAt   time.Time `json:"created_at"`
 	UsedBytes   int64     `json:"used_bytes,omitempty"`
+	// set while a "forgot password" request awaits an admin (ListUsers only)
+	ResetRequestedAt *time.Time `json:"reset_requested_at,omitempty"`
 }
 
 type FileItem struct {
@@ -107,7 +110,7 @@ func OpenStore(dataDir, dsn string) (*Store, error) {
 	if err := s.migrate(); err != nil {
 		return nil, err
 	}
-	if err := s.loadStorageDir(); err != nil {
+	if err := s.initStorage(); err != nil {
 		return nil, err
 	}
 	return s, nil
@@ -116,12 +119,6 @@ func OpenStore(dataDir, dsn string) (*Store, error) {
 func (s *Store) Close() error { return s.db.Close() }
 
 func (s *Store) DefaultStorageDir() string { return filepath.Join(s.dataDir, "storage") }
-
-func (s *Store) StorageDir() string {
-	s.storageMu.RLock()
-	defer s.storageMu.RUnlock()
-	return s.storageDir
-}
 
 // StorageLocked reports whether the storage dir is pinned by STORAGE_DIR env.
 func (s *Store) StorageLocked() bool { return os.Getenv("STORAGE_DIR") != "" }
@@ -490,102 +487,6 @@ func (s *Store) LookupAPIKey(plain string) (*APIKey, error) {
 	return k, nil
 }
 
-// loadStorageDir resolves: STORAGE_DIR env > settings table > default.
-func (s *Store) loadStorageDir() error {
-	dir := os.Getenv("STORAGE_DIR")
-	if dir == "" {
-		s.db.QueryRow(`SELECT value FROM settings WHERE key='storage_dir'`).Scan(&dir)
-	}
-	if dir == "" {
-		dir = s.DefaultStorageDir()
-	}
-	abs, err := filepath.Abs(dir)
-	if err != nil {
-		return err
-	}
-	s.storageDir = abs
-	return nil
-}
-
-// SetStorageDir validates and switches the blob storage directory.
-// When migrate is true, existing files are moved to the new directory.
-func (s *Store) SetStorageDir(dir string, migrate bool) (moved, failed int, err error) {
-	if s.StorageLocked() {
-		return 0, 0, errors.New("storage path is set by STORAGE_DIR env and cannot be changed here")
-	}
-	abs, err := filepath.Abs(dir)
-	if err != nil {
-		return 0, 0, errors.New("invalid path")
-	}
-	old := s.StorageDir()
-	if abs == old {
-		return 0, 0, errors.New("already using this path")
-	}
-	// cannot nest inside the old dir (would break a move)
-	if rel, rerr := filepath.Rel(old, abs); rerr == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-		return 0, 0, errors.New("new path cannot be inside the current storage directory")
-	}
-	if err := os.MkdirAll(abs, 0o755); err != nil {
-		return 0, 0, fmt.Errorf("cannot create directory: %w", err)
-	}
-	// writability probe
-	tf, err := os.CreateTemp(abs, ".clouddrive-write-test")
-	if err != nil {
-		return 0, 0, fmt.Errorf("path is not writable: %w", err)
-	}
-	tf.Close()
-	os.Remove(tf.Name())
-
-	if migrate {
-		entries, rerr := os.ReadDir(old)
-		if rerr == nil {
-			for _, e := range entries {
-				if e.IsDir() || strings.HasPrefix(e.Name(), ".") {
-					continue
-				}
-				src := filepath.Join(old, e.Name())
-				dst := filepath.Join(abs, e.Name())
-				if rerr := os.Rename(src, dst); rerr != nil {
-					// cross-device move: copy then remove
-					if cerr := copyFile(src, dst); cerr != nil {
-						failed++
-						continue
-					}
-					os.Remove(src)
-				}
-				moved++
-			}
-		}
-	}
-
-	if _, err := s.db.Exec(`INSERT INTO settings (key, value) VALUES ('storage_dir', $1)
-		ON CONFLICT (key) DO UPDATE SET value=excluded.value`, abs); err != nil {
-		return moved, failed, err
-	}
-	s.storageMu.Lock()
-	s.storageDir = abs
-	s.storageMu.Unlock()
-	return moved, failed, nil
-}
-
-func copyFile(src, dst string) error {
-	in, err := os.Open(src)
-	if err != nil {
-		return err
-	}
-	defer in.Close()
-	out, err := os.Create(dst)
-	if err != nil {
-		return err
-	}
-	if _, err := io.Copy(out, in); err != nil {
-		out.Close()
-		os.Remove(dst)
-		return err
-	}
-	return out.Close()
-}
-
 func (s *Store) migrate() error {
 	schema := `
 	CREATE TABLE IF NOT EXISTS users (
@@ -668,6 +569,13 @@ func (s *Store) migrate() error {
 	CREATE UNIQUE INDEX IF NOT EXISTS idx_shares_everyone ON shares(file_id) WHERE grantee_id IS NULL;
 	-- pending-approval accounts (self-registered users)
 	ALTER TABLE users ADD COLUMN IF NOT EXISTS status TEXT NOT NULL DEFAULT 'active';
+	-- password reset: user requests + admin-issued one-time links
+	ALTER TABLE users ADD COLUMN IF NOT EXISTS reset_requested_at TIMESTAMPTZ;
+	CREATE TABLE IF NOT EXISTS password_resets (
+		user_id BIGINT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+		token_hash TEXT UNIQUE NOT NULL,
+		expires_at TIMESTAMPTZ NOT NULL
+	);
 	CREATE TABLE IF NOT EXISTS downloads (
 		id BIGSERIAL PRIMARY KEY,
 		owner_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -742,7 +650,7 @@ func (s *Store) migrate() error {
 	);
 	CREATE INDEX IF NOT EXISTS idx_tgfiles_status ON telegram_files(status, id);
 	ALTER TABLE telegram_files ADD COLUMN IF NOT EXISTS drive_file_id BIGINT;
-	`
+	` + storageSchema
 	_, err := s.db.Exec(schema)
 	return err
 }
@@ -848,7 +756,7 @@ func (s *Store) CheckPassword(username, password string) (*User, error) {
 
 func (s *Store) ListUsers() ([]User, error) {
 	rows, err := s.db.Query(`
-		SELECT u.id, u.username, u.display_name, u.role, u.status, u.created_at,
+		SELECT u.id, u.username, u.display_name, u.role, u.status, u.created_at, u.reset_requested_at,
 		       COALESCE((SELECT SUM(size) FROM files WHERE owner_id=u.id AND is_folder=false),0)
 		FROM users u ORDER BY u.id`)
 	if err != nil {
@@ -858,7 +766,7 @@ func (s *Store) ListUsers() ([]User, error) {
 	var out []User
 	for rows.Next() {
 		var u User
-		if err := rows.Scan(&u.ID, &u.Username, &u.DisplayName, &u.Role, &u.Status, &u.CreatedAt, &u.UsedBytes); err != nil {
+		if err := rows.Scan(&u.ID, &u.Username, &u.DisplayName, &u.Role, &u.Status, &u.CreatedAt, &u.ResetRequestedAt, &u.UsedBytes); err != nil {
 			return nil, err
 		}
 		out = append(out, u)
@@ -875,7 +783,8 @@ func (s *Store) SetUserStatus(id int64, status string) error {
 	return err
 }
 
-func (s *Store) UpdateUser(id int64, role, password, displayName string) error {
+// UpdateUser edits profile fields; passwords go through SetPassword.
+func (s *Store) UpdateUser(id int64, role, displayName string) error {
 	if displayName != "" {
 		if _, err := s.db.Exec(`UPDATE users SET display_name=$1 WHERE id=$2`, displayName, id); err != nil {
 			return err
@@ -883,18 +792,6 @@ func (s *Store) UpdateUser(id int64, role, password, displayName string) error {
 	}
 	if role == "admin" || role == "user" || role == "developer" {
 		if _, err := s.db.Exec(`UPDATE users SET role=$1 WHERE id=$2`, role, id); err != nil {
-			return err
-		}
-	}
-	if password != "" {
-		if len(password) < 6 {
-			return errors.New("password must be at least 6 characters")
-		}
-		hash, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
-		if err != nil {
-			return err
-		}
-		if _, err := s.db.Exec(`UPDATE users SET password_hash=$1 WHERE id=$2`, string(hash), id); err != nil {
 			return err
 		}
 	}
@@ -910,13 +807,14 @@ func (s *Store) DeleteUser(id int64) error {
 		return err
 	}
 	for _, p := range paths {
-		os.Remove(filepath.Join(s.StorageDir(), p))
+		s.RemoveBlob(p)
 	}
 	return nil
 }
 
 func (s *Store) storagePathsOfOwner(ownerID int64) ([]string, error) {
-	rows, err := s.db.Query(`SELECT storage_path FROM files WHERE owner_id=$1 AND is_folder=false AND storage_path != ''`, ownerID)
+	rows, err := s.db.Query(`SELECT storage_path FROM files WHERE owner_id=$1 AND is_folder=false AND storage_path != ''
+		UNION SELECT storage_path FROM cdn_objects WHERE owner_id=$1 AND storage_path != ''`, ownerID)
 	if err != nil {
 		return nil, err
 	}
@@ -1156,7 +1054,7 @@ func (s *Store) DeleteFile(id int64) error {
 		return err
 	}
 	for _, p := range paths {
-		os.Remove(filepath.Join(s.StorageDir(), p))
+		s.RemoveBlob(p)
 	}
 	for _, fid := range ids {
 		s.purgeStreamCache(fid)
@@ -1216,14 +1114,18 @@ func (s *Store) CopyFile(srcID int64, destParent *int64, ownerID int64) (*FileIt
 		if f.IsFolder {
 			nf, err = s.CreateFolder(ownerID, parent, name)
 		} else {
-			storage := randToken(16)
-			if err := copyFile(filepath.Join(s.StorageDir(), f.storagePath),
-				filepath.Join(s.StorageDir(), storage)); err != nil {
+			blob, err := s.OpenBlob(f.storagePath)
+			if err != nil {
+				return nil, err
+			}
+			storage, _, err := s.WriteBlob(blob, f.Size)
+			blob.Close()
+			if err != nil {
 				return nil, err
 			}
 			nf, err = s.CreateFile(ownerID, parent, name, f.MimeType, f.Size, storage)
 			if err != nil {
-				os.Remove(filepath.Join(s.StorageDir(), storage))
+				s.RemoveBlob(storage)
 				return nil, err
 			}
 		}
@@ -1261,9 +1163,11 @@ func (s *Store) ZipFile(srcID int64, destParent *int64, ownerID int64) (*FileIte
 		return nil, err
 	}
 	name := s.uniqueChildName(ownerID, destParent, src.Name+".zip", false)
-	storage := randToken(16)
-	dstPath := filepath.Join(s.StorageDir(), storage)
-	zf, err := os.Create(dstPath)
+	need := src.Size
+	if src.IsFolder {
+		_, _, need, _ = s.FolderStats(src.ID)
+	}
+	storage, zf, err := s.CreateBlob(need)
 	if err != nil {
 		return nil, err
 	}
@@ -1286,7 +1190,7 @@ func (s *Store) ZipFile(srcID int64, destParent *int64, ownerID int64) (*FileIte
 		if err != nil {
 			return err
 		}
-		blob, err := os.Open(filepath.Join(s.StorageDir(), f.storagePath))
+		blob, err := s.OpenBlob(f.storagePath)
 		if err != nil {
 			return err
 		}
@@ -1298,19 +1202,20 @@ func (s *Store) ZipFile(srcID int64, destParent *int64, ownerID int64) (*FileIte
 	if cerr := zw.Close(); addErr == nil {
 		addErr = cerr
 	}
-	zf.Close()
-	if addErr != nil {
-		os.Remove(dstPath)
-		return nil, addErr
-	}
-	fi, _ := os.Stat(dstPath)
 	var size int64
-	if fi != nil {
+	if fi, err := zf.Stat(); err == nil {
 		size = fi.Size()
+	}
+	if cerr := zf.Close(); addErr == nil {
+		addErr = cerr
+	}
+	if addErr != nil {
+		s.RemoveBlob(storage)
+		return nil, addErr
 	}
 	nf, err := s.CreateFile(ownerID, destParent, name, "application/zip", size, storage)
 	if err != nil {
-		os.Remove(dstPath)
+		s.RemoveBlob(storage)
 		return nil, err
 	}
 	return nf, nil

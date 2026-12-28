@@ -109,10 +109,12 @@ func (s *Server) handleHostPlaces(w http.ResponseWriter, r *http.Request) {
 		ReadOnly bool   `json:"read_only"`
 		External bool   `json:"external"`
 		System   bool   `json:"system"`
+		Inodes   uint64 `json:"inodes"`
+		InodesFr uint64 `json:"inodes_free"`
 	}
 	var out []place
 	seen := map[string]bool{}
-	for _, d := range realDisks(s.store.StorageDir()) {
+	for _, d := range realDisks(s.store.StorageDirs()) {
 		vp, ok := virtualHostPath(d.Path)
 		if !ok || seen[vp] {
 			continue
@@ -138,6 +140,12 @@ func (s *Server) handleHostPlaces(w http.ResponseWriter, r *http.Request) {
 		}
 		return out[i].Path < out[j].Path
 	})
+	for i := range out {
+		var st syscall.Statfs_t
+		if full, err := resolveHost(out[i].Path); err == nil && syscall.Statfs(full, &st) == nil {
+			out[i].Inodes, out[i].InodesFr = st.Files, st.Ffree
+		}
+	}
 	drives, _ := listHostDrives()
 	sort.Slice(drives, func(i, j int) bool {
 		if drives[i].External != drives[j].External {
@@ -148,7 +156,8 @@ func (s *Server) handleHostPlaces(w http.ResponseWriter, r *http.Request) {
 	if drives == nil {
 		drives = []HostDrive{}
 	}
-	writeJSON(w, 200, map[string]any{"root": hostRoot(), "disks": out, "drives": drives})
+	writeJSON(w, 200, map[string]any{"root": hostRoot(), "disks": out, "drives": drives,
+		"quick": hostQuickAccess(), "system": hostSystemInfo()})
 }
 
 // ---------- create ----------
@@ -649,17 +658,8 @@ func (s *Server) handleHostInfo(w http.ResponseWriter, r *http.Request) {
 			fi = t
 		}
 	}
-	writable := false
-	if fi.IsDir() {
-		if tmp, err := os.CreateTemp(full, ".cd-probe"); err == nil {
-			tmp.Close()
-			os.Remove(tmp.Name())
-			writable = true
-		}
-	} else if f, err := os.OpenFile(full, os.O_WRONLY|os.O_APPEND, 0); err == nil {
-		f.Close()
-		writable = true
-	}
+	// access(2) rather than a probe file: looking at a folder must not touch its mtime
+	writable := syscall.Access(full, 2) == nil // W_OK
 	out["name"] = lfi.Name()
 	out["dir"] = fi.IsDir()
 	out["size"] = fi.Size()
@@ -742,6 +742,7 @@ func (s *Server) handleHostSearch(w http.ResponseWriter, r *http.Request) {
 		Path string `json:"path"`
 	}
 	items := []hit{}
+	names := newHostNames()
 	deadline := time.Now().Add(10 * time.Second)
 	truncated := false
 	filepath.WalkDir(full, func(p string, de os.DirEntry, err error) error {
@@ -775,6 +776,10 @@ func (s *Server) handleHostSearch(w http.ResponseWriter, r *http.Request) {
 			if !h.Dir {
 				h.Size = i.Size()
 			}
+			names.fill(&h.hostEntry, i)
+		}
+		if de.Type()&os.ModeSymlink != 0 {
+			h.Link, _ = os.Readlink(p)
 		}
 		if !h.Dir {
 			h.MIME = mime.TypeByExtension(strings.ToLower(filepath.Ext(name)))

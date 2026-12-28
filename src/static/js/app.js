@@ -100,8 +100,22 @@ function toast(msg, isErr) {
 }
 
 /* ---------------- icons ---------------- */
+// line icons share one stroke style; file-type icons below stay filled + coloured
+const line = d => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
 const ICONS = {
-  folder: `<svg viewBox="0 0 24 24"><path fill="#ffa940" d="M10 4H4a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-8l-2-2z"/></svg>`,
+  folder: `<svg viewBox="0 0 24 24"><path fill="#f59a23" d="M4 4h5.2a2 2 0 0 1 1.4.6L12 6h8a2 2 0 0 1 2 2v9H2V6a2 2 0 0 1 2-2z"/><path fill="#ffc154" d="M2 11a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2z"/></svg>`,
+  key: line('<circle cx="7.5" cy="15.5" r="5.5"/><path d="m11.4 11.6 9.6-9.6M15.5 7.5l3 3L22 7l-3-3"/>'),
+  plus: line('<path d="M12 5v14M5 12h14"/>'),
+  menu: line('<path d="M4 6h16M4 12h16M4 18h16"/>'),
+  photo: line('<rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.1-3.1a2 2 0 0 0-2.8 0L6 21"/>'),
+  drive: line('<path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.7-.9L9.6 3.9A2 2 0 0 0 7.9 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/>'),
+  folderPlus: line('<path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.7-.9L9.6 3.9A2 2 0 0 0 7.9 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2ZM12 10v6M9 13h6"/>'),
+  globe: line('<circle cx="12" cy="12" r="9.5"/><path d="M2.5 12h19M12 2.5c2.6 2.6 4 6 4 9.5s-1.4 6.9-4 9.5c-2.6-2.6-4-6-4-9.5s1.4-6.9 4-9.5Z"/>'),
+  chart: line('<rect x="3" y="3" width="7" height="9" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="16" width="7" height="5" rx="1.5"/>'),
+  user: line('<circle cx="12" cy="8" r="4.5"/><path d="M20 21a8 8 0 0 0-16 0"/>'),
+  server: line('<rect x="2" y="3" width="20" height="8" rx="2"/><rect x="2" y="13" width="20" height="8" rx="2"/><path d="M6 7h.01M6 17h.01"/>'),
+  monitor: line('<rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/>'),
+  send: line('<path d="m22 2-7 20-4-9-9-4ZM22 2 11 13"/>'),
   image: `<svg viewBox="0 0 24 24"><path fill="#5b8def" d="M21 19V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2zM8.5 11l2.5 3.01L14.5 10l4.5 6H5l3.5-5z"/></svg>`,
   video: `<svg viewBox="0 0 24 24"><path fill="#9b59d0" d="M17 10.5V7a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-3.5l4 4v-11l-4 4z"/></svg>`,
   audio: `<svg viewBox="0 0 24 24"><path fill="#e5646e" d="M12 3v9.28A4.39 4.39 0 0 0 9 12a4.5 4.5 0 1 0 4.5 4.5V7h4V3h-5.5z" transform="scale(0.95)"/></svg>`,
@@ -111,32 +125,32 @@ const ICONS = {
   zip: `<svg viewBox="0 0 24 24"><path fill="#8a94a6" d="M20 6h-8l-2-2H4a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2zm-4 10h-2v-2h2v2zm0-4h-2v-2h2v2zm-4 0h-2v2h2v-2zm2-4h-2V6h2v2zm-2 0h-2v2h2V8z"/></svg>`,
   code: `<svg viewBox="0 0 24 24"><path fill="#5b8def" d="M9.4 16.6L4.8 12l4.6-4.6L8 6l-6 6 6 6 1.4-1.4zm5.2 0l4.6-4.6-4.6-4.6L16 6l6 6-6 6-1.4-1.4z"/></svg>`,
   file: `<svg viewBox="0 0 24 24"><path fill="#8a94a6" d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8l-6-6zm-1 7V3.5L18.5 9H13z"/></svg>`,
-  share: `<svg viewBox="0 0 24 24"><path fill="currentColor" d="M18 16.08c-.76 0-1.44.3-1.96.77L8.91 12.7c.05-.23.09-.46.09-.7s-.04-.47-.09-.7l7.05-4.11A2.99 2.99 0 1 0 15 5c0 .24.04.47.09.7L8.04 9.81a3 3 0 1 0 0 4.38l7.13 4.16c-.05.21-.08.43-.08.65a2.92 2.92 0 1 0 2.91-2.92z"/></svg>`,
-  link: `<svg viewBox="0 0 24 24"><path fill="currentColor" d="M3.9 12a3.1 3.1 0 0 1 3.1-3.1h4V7H7a5 5 0 0 0 0 10h4v-1.9H7A3.1 3.1 0 0 1 3.9 12zM8 13h8v-2H8v2zm9-6h-4v1.9h4a3.1 3.1 0 0 1 0 6.2h-4V17h4a5 5 0 0 0 0-10z"/></svg>`,
-  download: `<svg viewBox="0 0 24 24"><path fill="currentColor" d="M19 9h-4V3H9v6H5l7 7 7-7zM5 18v2h14v-2H5z"/></svg>`,
-  upload: `<svg viewBox="0 0 24 24"><path fill="currentColor" d="M9 16h6v-6h4l-7-7-7 7h4zm-4 2h14v2H5z"/></svg>`,
-  rename: `<svg viewBox="0 0 24 24"><path fill="currentColor" d="M3 17.25V21h3.75L17.8 9.94l-3.75-3.75L3 17.25zM20.7 7.04a1 1 0 0 0 0-1.41l-2.34-2.34a1 1 0 0 0-1.41 0l-1.83 1.83 3.75 3.75 1.83-1.83z"/></svg>`,
-  move: `<svg viewBox="0 0 24 24"><path fill="currentColor" d="M20 6h-8l-2-2H4a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2zm0 12H4V8h16v10zM12 9l-4 4h3v4h2v-4h3l-4-4z" opacity=".9"/></svg>`,
-  trash: `<svg viewBox="0 0 24 24"><path fill="currentColor" d="M6 19a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z"/></svg>`,
-  info: `<svg viewBox="0 0 24 24"><path fill="currentColor" d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm1 15h-2v-6h2v6zm0-8h-2V7h2v2z"/></svg>`,
-  eye: `<svg viewBox="0 0 24 24"><path fill="currentColor" d="M12 4.5C7 4.5 2.7 7.6 1 12c1.7 4.4 6 7.5 11 7.5s9.3-3.1 11-7.5c-1.7-4.4-6-7.5-11-7.5zm0 12.5a5 5 0 1 1 0-10 5 5 0 0 1 0 10zm0-8a3 3 0 1 0 0 6 3 3 0 0 0 0-6z"/></svg>`,
-  copy: `<svg viewBox="0 0 24 24"><path fill="currentColor" d="M16 1H4a2 2 0 0 0-2 2v14h2V3h12V1zm3 4H8a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2zm0 16H8V7h11v14z"/></svg>`,
-  cut: `<svg viewBox="0 0 24 24"><path fill="currentColor" d="M9.64 7.64c.23-.5.36-1.05.36-1.64 0-2.21-1.79-4-4-4S2 3.79 2 6s1.79 4 4 4c.59 0 1.14-.13 1.64-.36L10 12l-2.36 2.36C7.14 14.13 6.59 14 6 14c-2.21 0-4 1.79-4 4s1.79 4 4 4 4-1.79 4-4c0-.59-.13-1.14-.36-1.64L12 14l7 7h3v-1L9.64 7.64zM6 8c-1.1 0-2-.89-2-2s.9-2 2-2 2 .89 2 2-.9 2-2 2zm0 12c-1.1 0-2-.89-2-2s.9-2 2-2 2 .89 2 2-.9 2-2 2zm6-7.5c-.28 0-.5-.22-.5-.5s.22-.5.5-.5.5.22.5.5-.22.5-.5.5zM19 3l-6 6 2 2 7-7V3z"/></svg>`,
-  paste: `<svg viewBox="0 0 24 24"><path fill="currentColor" d="M19 2h-4.18C14.4.84 13.3 0 12 0c-1.3 0-2.4.84-2.82 2H5a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V4a2 2 0 0 0-2-2zm-7 0c.55 0 1 .45 1 1s-.45 1-1 1-1-.45-1-1 .45-1 1-1zm7 18H5V4h2v3h10V4h2v16z"/></svg>`,
-  users: `<svg viewBox="0 0 24 24"><path fill="currentColor" d="M16 11c1.66 0 3-1.34 3-3s-1.34-3-3-3-3 1.34-3 3 1.34 3 3 3zm-8 0c1.66 0 3-1.34 3-3S9.66 5 8 5 5 6.34 5 8s1.34 3 3 3zm0 2c-2.33 0-7 1.17-7 3.5V19h14v-2.5C15 14.17 10.33 13 8 13zm8 0c-.29 0-.62.02-.97.05 1.16.84 1.97 1.97 1.97 3.45V19h6v-2.5c0-2.33-4.67-3.5-7-3.5z"/></svg>`,
+  share: line('<circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><path d="m8.6 13.5 6.8 4M15.4 6.5l-6.8 4"/>'),
+  link: line('<path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/>'),
+  download: line('<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3"/>'),
+  upload: line('<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M17 8l-5-5-5 5M12 3v12"/>'),
+  rename: line('<path d="M12 20h9M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/>'),
+  move: line('<path d="M2 9V5a2 2 0 0 1 2-2h3.9a2 2 0 0 1 1.7.9l.8 1.2a2 2 0 0 0 1.7.9H20a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2v-1M2 13h10M9 16l3-3-3-3"/>'),
+  trash: line('<path d="M3 6h18M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2M10 11v6M14 11v6"/>'),
+  info: line('<circle cx="12" cy="12" r="9.5"/><path d="M12 16v-4.5M12 8h.01"/>'),
+  eye: line('<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/>'),
+  copy: line('<rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>'),
+  cut: line('<circle cx="6" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M20 4 8.1 15.9M14.5 14.5 20 20M8.1 8.1 12 12"/>'),
+  paste: line('<rect x="8" y="2" width="8" height="4" rx="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/>'),
+  users: line('<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/>'),
   play: `<svg viewBox="0 0 24 24"><path fill="currentColor" d="M8 5v14l11-7z"/></svg>`,
   pause: `<svg viewBox="0 0 24 24"><path fill="currentColor" d="M6 19h4V5H6v14zm8-14v14h4V5h-4z"/></svg>`,
   stop: `<svg viewBox="0 0 24 24"><path fill="currentColor" d="M6 6h12v12H6z"/></svg>`,
-  retry: `<svg viewBox="0 0 24 24"><path fill="currentColor" d="M17.65 6.35A8 8 0 1 0 19.73 14h-2.08A6 6 0 1 1 12 6c1.66 0 3.14.69 4.22 1.78L13 11h7V4l-2.35 2.35z"/></svg>`,
-  logout: `<svg viewBox="0 0 24 24"><path fill="currentColor" d="M16 13v-2H7V8l-5 4 5 4v-3zM20 3H10v2h10v14H10v2h10a2 2 0 0 0 2-2V5a2 2 0 0 0-2-2z"/></svg>`,
-  moon: `<svg viewBox="0 0 24 24"><path fill="currentColor" d="M12 3a9 9 0 1 0 9 9c0-.46-.04-.92-.1-1.36A5.39 5.39 0 0 1 16.5 12.9a5.4 5.4 0 0 1-5.4-5.4c0-1.81.89-3.42 2.26-4.4A9.06 9.06 0 0 0 12 3z"/></svg>`,
-  sun: `<svg viewBox="0 0 24 24"><path fill="currentColor" d="M12 9c1.65 0 3 1.35 3 3s-1.35 3-3 3-3-1.35-3-3 1.35-3 3-3m0-2c-2.76 0-5 2.24-5 5s2.24 5 5 5 5-2.24 5-5-2.24-5-5-5zM2 13h2c.55 0 1-.45 1-1s-.45-1-1-1H2c-.55 0-1 .45-1 1s.45 1 1 1zm18 0h2c.55 0 1-.45 1-1s-.45-1-1-1h-2c-.55 0-1 .45-1 1s.45 1 1 1zM11 2v2c0 .55.45 1 1 1s1-.45 1-1V2c0-.55-.45-1-1-1s-1 .45-1 1zm0 18v2c0 .55.45 1 1 1s1-.45 1-1v-2c0-.55-.45-1-1-1s-1 .45-1 1zM5.99 4.58a.996.996 0 0 0-1.41 0 .996.996 0 0 0 0 1.41l1.06 1.06c.39.39 1.03.39 1.41 0s.39-1.03 0-1.41L5.99 4.58zm12.37 12.37a.996.996 0 0 0-1.41 0 .996.996 0 0 0 0 1.41l1.06 1.06c.39.39 1.03.39 1.41 0a.996.996 0 0 0 0-1.41l-1.06-1.06zm1.06-10.96a.996.996 0 0 0 0-1.41.996.996 0 0 0-1.41 0l-1.06 1.06c-.39.39-.39 1.03 0 1.41s1.03.39 1.41 0l1.07-1.06zM7.05 18.36a.996.996 0 0 0 0 1.41.996.996 0 0 0 1.41 0l1.06-1.06c.39-.39.39-1.03 0-1.41a.996.996 0 0 0-1.41 0l-1.07 1.06z"/></svg>`,
-  x: `<svg viewBox="0 0 24 24"><path fill="currentColor" d="M19 6.41L17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>`,
-  chevL: `<svg viewBox="0 0 24 24"><path fill="currentColor" d="M15.41 7.41L14 6l-6 6 6 6 1.41-1.41L10.83 12z"/></svg>`,
-  chevR: `<svg viewBox="0 0 24 24"><path fill="currentColor" d="M10 6L8.59 7.41 13.17 12l-4.58 4.59L10 18l6-6z"/></svg>`,
-  lock: `<svg viewBox="0 0 24 24"><path fill="currentColor" d="M18 8h-1V6c0-2.76-2.24-5-5-5S7 3.24 7 6v2H6c-1.1 0-2 .9-2 2v10c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2V10c0-1.1-.9-2-2-2zM12 17c-1.1 0-2-.9-2-2s.9-2 2-2 2 .9 2 2-.9 2-2 2zM15.1 8H8.9V6c0-1.71 1.39-3.1 3.1-3.1s3.1 1.39 3.1 3.1v2z"/></svg>`,
+  retry: line('<path d="M21 12a9 9 0 1 1-9-9c2.5 0 4.9 1 6.7 2.7L21 8M21 3v5h-5"/>'),
+  logout: line('<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9"/>'),
+  moon: line('<path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/>'),
+  sun: line('<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M6.3 17.7l-1.4 1.4M19.1 4.9l-1.4 1.4"/>'),
+  x: line('<path d="M18 6 6 18M6 6l12 12"/>'),
+  chevL: line('<path d="m15 18-6-6 6-6"/>'),
+  chevR: line('<path d="m9 18 6-6-6-6"/>'),
+  lock: line('<rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>'),
   dots: `<svg viewBox="0 0 24 24"><path fill="currentColor" d="M12 8a2 2 0 1 0 0-4 2 2 0 0 0 0 4zm0 2a2 2 0 1 0 0 4 2 2 0 0 0 0-4zm0 6a2 2 0 1 0 0 4 2 2 0 0 0 0-4z"/></svg>`,
-  cloud: `<svg viewBox="0 0 24 24"><path fill="currentColor" d="M19.35 10.04A7.49 7.49 0 0 0 12 4C9.11 4 6.6 5.64 5.35 8.04A5.994 5.994 0 0 0 0 14c0 3.31 2.69 6 6 6h13c2.76 0 5-2.24 5-5 0-2.64-2.05-4.78-4.65-4.96z"/></svg>`,
+  cloud: line('<path d="M17.5 19H9a7 7 0 1 1 6.7-9h1.8a4.5 4.5 0 1 1 0 9Z"/>'),
 };
 
 function fileIcon(f) {
@@ -153,33 +167,54 @@ function fileIcon(f) {
   return ICONS.file;
 }
 
+const LOADING = '<div class="loading" role="status"><span class="spinner"></span>Loading…</div>';
+
 /* ---------------- modal ---------------- */
 function openModal(html, opts = {}) {
   closeSidebar(); // dialogs must never sit under the mobile drawer
   const root = $('#modal-root');
   const bd = document.createElement('div');
   bd.className = 'modal-backdrop';
-  bd.innerHTML = `<div class="modal" style="${opts.width ? 'width:' + opts.width + 'px' : ''}">${html}</div>`;
+  bd.innerHTML = `<div class="modal" role="dialog" aria-modal="true" style="${opts.width ? 'width:' + opts.width + 'px' : ''}">${html}</div>`;
   root.appendChild(bd);
   bd.addEventListener('mousedown', e => { if (e.target === bd && !opts.persist) closeModal(bd); });
   const close = () => closeModal(bd);
   $$('.modal-x', bd).forEach(b => b.addEventListener('click', close));
   bd.close = close;
+  bd.persist = !!opts.persist;
+  bd.returnFocus = document.activeElement;
   return bd;
 }
-function closeModal(bd) { (bd || $('.modal-backdrop'))?.remove(); }
+function closeModal(bd) {
+  bd = bd || $('.modal-backdrop');
+  if (!bd) return;
+  bd.remove();
+  if (bd.returnFocus?.isConnected) bd.returnFocus.focus({ preventScroll: true });
+}
+// Escape closes the topmost layer only (menu → dialog → drawer); registered
+// first so page-level Escape handlers don't also fire
+document.addEventListener('keydown', e => {
+  if (e.key !== 'Escape' || lbItems) return;
+  const bd = $$('.modal-backdrop').pop();
+  if (ctxEl) closeCtx();
+  else if (bd) { if (!bd.persist) closeModal(bd); }
+  else if ($('.sidebar').classList.contains('open')) closeSidebar();
+  else return;
+  e.stopImmediatePropagation();
+});
 function modalHead(title) {
   return `<div class="modal-head"><h2>${esc(title)}</h2>
-    <button class="icon-btn modal-x">${ICONS.x}</button></div>`;
+    <button class="icon-btn modal-x" aria-label="Close">${ICONS.x}</button></div>`;
 }
 function confirmModal(title, msg, onYes, danger = true) {
   const bd = openModal(`${modalHead(title)}
     <div class="modal-body"><p style="color:var(--muted)">${esc(msg)}</p></div>
     <div class="modal-foot">
       <button class="btn modal-x">Cancel</button>
-      <button class="btn ${danger ? 'btn-danger' : 'btn-primary'}" id="cf-yes">Confirm</button>
+      <button class="btn ${danger ? 'btn-danger solid' : 'btn-primary'}" id="cf-yes">Confirm</button>
     </div>`);
-  $('#cf-yes', bd).onclick = async () => { await onYes(); bd.close(); };
+  $('#cf-yes', bd).onclick = async () => { try { await onYes(); } catch (err) { toast(err.message, true); } bd.close(); };
+  $('#cf-yes', bd).focus();
 }
 // typed confirmation for irreversible actions (delete stays disabled until
 // the exact word is entered)
@@ -192,7 +227,7 @@ function typeConfirmModal(title, msg, word, onYes) {
     </div>
     <div class="modal-foot">
       <button class="btn modal-x">Cancel</button>
-      <button class="btn btn-danger" id="tc-yes" disabled>Delete</button>
+      <button class="btn btn-danger solid" id="tc-yes" disabled>Delete</button>
     </div>`);
   const inp = $('#tc-val', bd), yes = $('#tc-yes', bd);
   inp.oninput = () => { yes.disabled = inp.value.trim() !== word; };
@@ -209,29 +244,56 @@ function promptModal(title, label, initial, onOk, allowEmpty) {
     </div>`);
   const inp = $('#pm-val', bd);
   inp.focus(); inp.select();
-  const ok = async () => { const v = inp.value.trim(); if (!v && !allowEmpty) return; await onOk(v); bd.close(); };
+  const ok = async () => { const v = inp.value.trim(); if (!v && !allowEmpty) return;
+    try { await onOk(v); bd.close(); } catch (err) { toast(err.message, true); } };
   $('#pm-ok', bd).onclick = ok;
   inp.onkeydown = e => { if (e.key === 'Enter') ok(); };
 }
 
 /* ---------------- context menu ---------------- */
-let ctxEl = null;
-function closeCtx() { ctxEl?.remove(); ctxEl = null; }
+// Popover on desktop, bottom sheet on phones (see .ctx-menu in styles.css).
+// entries: '-' | {head,label,sub?,avatar?} | {label,icon?,kbd?,danger?,fn}
+const isPhone = () => matchMedia('(max-width: 768px)').matches;
+let ctxEl = null, ctxFocus = null;
+function closeCtx() {
+  if (!ctxEl) return;
+  ctxEl = null;
+  $('#ctx-root').innerHTML = '';
+  if (ctxFocus?.isConnected) ctxFocus.focus({ preventScroll: true });
+  ctxFocus = null;
+}
 document.addEventListener('click', closeCtx);
-document.addEventListener('scroll', closeCtx, true);
+// the phone sheet has its own backdrop, so settling scrolls and the on-screen
+// keyboard closing mustn't dismiss it
+window.addEventListener('resize', () => { if (!isPhone()) closeCtx(); });
+document.addEventListener('scroll', e => {
+  if (ctxEl && !isPhone() && !(e.target instanceof Element && ctxEl.contains(e.target))) closeCtx();
+}, true);
 function ctxMenu(x, y, entries) {
   closeCtx();
+  ctxFocus = document.activeElement;
+  // drop separators that lead, trail or repeat after role-based filtering
+  entries = entries.filter((e, i, a) => e !== '-' || (i > 0 && i < a.length - 1 && a[i - 1] !== '-'));
   ctxEl = document.createElement('div');
   ctxEl.className = 'ctx-menu';
+  ctxEl.setAttribute('role', 'menu');
   ctxEl.innerHTML = entries.map((e, i) =>
-    e === '-' ? '<div class="ctx-sep"></div>'
-      : e.head ? `<div class="ctx-head">${esc(e.label)}</div>`
-      : `<button data-i="${i}" class="${e.danger ? 'danger' : ''}">${e.icon || ''}${esc(e.label)}</button>`).join('');
+    e === '-' ? '<div class="ctx-sep" role="separator"></div>'
+      : e.head ? `<div class="ctx-head">${e.avatar ? `<span class="avatar">${esc(e.avatar)}</span>` : ''}
+          <span><b>${esc(e.label)}</b>${e.sub ? `<small>${esc(e.sub)}</small>` : ''}</span></div>`
+      : `<button role="menuitem" data-i="${i}" class="${e.danger ? 'danger' : ''}"><span class="ctx-ic">${e.icon || ''}</span><span class="ctx-lb">${esc(e.label)}</span>${e.kbd ? `<kbd>${esc(e.kbd)}</kbd>` : ''}</button>`).join('');
+  $('#ctx-root').innerHTML = '<div class="ctx-backdrop"></div>';
   $('#ctx-root').appendChild(ctxEl);
-  const r = ctxEl.getBoundingClientRect();
-  ctxEl.style.left = Math.max(8, Math.min(x, innerWidth - r.width - 8)) + 'px';
-  ctxEl.style.top = Math.max(8, Math.min(y, innerHeight - r.height - 8)) + 'px';
-  $$('button', ctxEl).forEach(b => b.onclick = ev => {
+  if (!isPhone()) {
+    // offset* ignores the opening scale animation, unlike getBoundingClientRect
+    const w = ctxEl.offsetWidth, h = ctxEl.offsetHeight;
+    const up = y + h > innerHeight - 8 && y - h > 8;
+    ctxEl.style.left = Math.max(8, Math.min(x, innerWidth - w - 8)) + 'px';
+    ctxEl.style.top = (up ? y - h : Math.max(8, Math.min(y, innerHeight - h - 8))) + 'px';
+    ctxEl.style.transformOrigin = up ? 'bottom left' : 'top left';
+  }
+  const btns = $$('button', ctxEl);
+  btns.forEach(b => b.onclick = ev => {
     ev.stopPropagation();
     const e = entries[+b.dataset.i];
     closeCtx();
@@ -239,32 +301,97 @@ function ctxMenu(x, y, entries) {
     e.fn && e.fn();
   });
   ctxEl.addEventListener('click', e => e.stopPropagation());
+  ctxEl.addEventListener('keydown', e => {
+    const i = btns.indexOf(document.activeElement), n = btns.length;
+    const to = { ArrowDown: (i + 1) % n, ArrowUp: (i - 1 + n) % n, Home: 0, End: n - 1 }[e.key];
+    if (e.key === 'Tab') { e.preventDefault(); closeCtx(); return; }
+    if (to === undefined) return;
+    e.preventDefault();
+    btns[to].focus();
+  });
+  btns[0]?.focus({ preventScroll: true });
 }
 
 /* ---------------- auth ---------------- */
-function showLogin() {
+function showLogin(form = 'login') {
+  closeCtx();
+  $$('.modal-backdrop').forEach(b => b.remove());
   $('#app').classList.add('hidden');
   $('#login-view').classList.remove('hidden');
-  showAuthForm('login');
+  document.title = 'CloudDrive';
+  showAuthForm(form);
   api('/api/config').then(d => {
-    $('#login-alt').classList.toggle('hidden', !d.registration);
+    state.registration = d.registration;
+    if (!$('#login-form').classList.contains('hidden')) $('#login-alt').classList.toggle('hidden', !d.registration);
   }).catch(() => {});
 }
+const AUTH_FORMS = {
+  login: ['#login-form', 'Sign in to your account', '#login-username'],
+  register: ['#register-form', 'Create your account', '#reg-username'],
+  forgot: ['#forgot-form', 'Reset your password', '#forgot-username'],
+  reset: ['#reset-form', 'Choose a new password', '#reset-password'],
+};
 function showAuthForm(which) {
-  const reg = which === 'register';
-  $('#login-form').classList.toggle('hidden', reg);
-  $('#register-form').classList.toggle('hidden', !reg);
-  $('#login-sub').textContent = reg ? 'Create your account' : 'Sign in to your account';
-  $('#auth-toggle').textContent = reg ? '← Back to sign in' : 'Create an account';
-  $('#login-error').classList.add('hidden');
-  $('#login-error').style.color = '';
-  $('#reg-error').classList.add('hidden');
-  (reg ? $('#reg-username') : $('#login-username')).focus();
+  Object.entries(AUTH_FORMS).forEach(([k, [sel]]) => $(sel).classList.toggle('hidden', k !== which));
+  const [, sub, focus] = AUTH_FORMS[which];
+  $('#login-sub').textContent = sub;
+  $('#auth-toggle').textContent = which === 'login' ? 'Create an account' : '← Back to sign in';
+  // the toggle doubles as "back", which must work even with sign-up disabled
+  $('#login-alt').classList.toggle('hidden', which === 'login' && !state.registration);
+  $$('.login-card .form-error').forEach(el => { el.classList.add('hidden'); el.classList.remove('ok'); });
+  $(focus).focus();
+}
+function authNote(sel, msg, ok) {
+  const el = $(sel);
+  el.textContent = msg;
+  el.classList.toggle('ok', !!ok);
+  el.classList.remove('hidden');
 }
 $('#auth-toggle').onclick = e => {
   e.preventDefault();
-  showAuthForm($('#register-form').classList.contains('hidden') ? 'register' : 'login');
+  if (resetToken) { resetToken = null; clearRoute(); }
+  showAuthForm($('#login-form').classList.contains('hidden') ? 'login' : 'register');
 };
+$('#forgot-link').onclick = e => {
+  e.preventDefault();
+  showAuthForm('forgot');
+  $('#forgot-username').value = $('#login-username').value.trim();
+};
+$('#forgot-form').addEventListener('submit', async e => {
+  e.preventDefault();
+  try {
+    await api('/api/password-reset/request', { method: 'POST', body: JSON.stringify({ username: $('#forgot-username').value.trim() }) });
+    authNote('#forgot-error', 'Request sent. If the account exists, an administrator will give you a one-time reset link.', true);
+  } catch (err) { authNote('#forgot-error', err.message); }
+});
+
+// one-time reset link: /#/reset/<token>
+let resetToken = null;
+function resetTokenFromHash() { return location.hash.match(/^#\/reset\/([\w-]+)$/)?.[1] || null; }
+async function showReset(token) {
+  resetToken = token;
+  showLogin('reset');
+  try {
+    const d = await api('/api/password-reset', { method: 'POST', body: JSON.stringify({ token }) });
+    $('#login-sub').textContent = `Choose a new password for @${d.username}`;
+    $('#reset-username').value = d.username;
+  } catch (err) { authNote('#reset-error', err.message); }
+}
+$('#reset-form').addEventListener('submit', async e => {
+  e.preventDefault();
+  const p1 = $('#reset-password').value;
+  if (p1 !== $('#reset-password2').value) { authNote('#reset-error', 'Passwords do not match'); return; }
+  try {
+    const d = await api('/api/password-reset', { method: 'POST', body: JSON.stringify({ token: resetToken, password: p1 }) });
+    resetToken = null;
+    state.user = null;
+    clearRoute();
+    $('#reset-form').reset();
+    showAuthForm('login');
+    $('#login-username').value = d.username;
+    authNote('#login-error', 'Password updated — sign in with your new password.', true);
+  } catch (err) { authNote('#reset-error', err.message); }
+});
 $('#register-form').addEventListener('submit', async e => {
   e.preventDefault();
   const errEl = $('#reg-error');
@@ -288,12 +415,9 @@ $('#register-form').addEventListener('submit', async e => {
     $('#register-form').reset();
     showAuthForm('login');
     $('#login-username').value = uname;
-    const note = $('#login-error');
-    note.textContent = d.pending
+    authNote('#login-error', d.pending
       ? 'Account created — an administrator will approve it shortly, then you can sign in.'
-      : 'Account created — you can sign in now.';
-    note.classList.remove('hidden');
-    note.style.color = 'var(--ok, #1e8e4f)';
+      : 'Account created — you can sign in now.', true);
   } catch (err) {
     errEl.textContent = err.message;
     errEl.classList.remove('hidden');
@@ -306,19 +430,18 @@ function isDevRole() {
 function showApp() {
   $('#login-view').classList.add('hidden');
   $('#app').classList.remove('hidden');
-  const u = state.user;
-  $('#user-avatar').textContent = (u.display_name || u.username)[0];
-  $('#admin-nav').classList.toggle('hidden', u.role !== 'admin');
-  const dev = u.role === 'developer' || u.role === 'admin';
-  $('#nav-cdn').classList.toggle('hidden', !dev);
-  $('#nav-keys').classList.toggle('hidden', !dev);
-  navigate('drive');
+  $('#user-avatar').textContent = (state.user.display_name || state.user.username)[0];
+  renderNav();
+  // reopen whatever page the URL points at, so a refresh stays put
+  const h = allowedNav(parseRoute(location.hash) || { s: 'drive', f: null, b: null, n: 'drive' });
+  history.replaceState(h, '', routeOf(h));
+  applyNav(h);
 }
 $('#login-form').addEventListener('submit', async e => {
   e.preventDefault();
   const errEl = $('#login-error');
   errEl.classList.add('hidden');
-  errEl.style.color = '';
+  errEl.classList.remove('ok');
   try {
     const d = await api('/api/login', {
       method: 'POST',
@@ -328,14 +451,58 @@ $('#login-form').addEventListener('submit', async e => {
     $('#login-password').value = '';
     showApp();
   } catch (err) {
-    errEl.textContent = err.message;
-    errEl.classList.remove('hidden');
+    authNote('#login-error', err.message);
+    if (err.status === 429) lockSubmit($('#login-form button'), err.data?.retry_after);
   }
 });
+// rate limited: hold the button until the server accepts another attempt
+function lockSubmit(btn, secs) {
+  if (!secs || btn.disabled) return;
+  const label = btn.textContent, until = Date.now() + secs * 1000;
+  btn.disabled = true;
+  const tick = () => {
+    const left = Math.ceil((until - Date.now()) / 1000);
+    if (left > 0) {
+      btn.textContent = `Try again in ${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}`;
+      setTimeout(tick, 500);
+    } else { btn.disabled = false; btn.textContent = label; }
+  };
+  tick();
+}
 async function doLogout() {
   await api('/api/logout', { method: 'POST' });
   state.user = null;
+  state.clipboard = null;
+  updatePasteBtn();
+  hx.path = null; hx.back = []; hx.fwd = []; hx.clip = null; hx.places = null;
+  clearRoute(); // the next account starts at its own home
   showLogin();
+}
+function changePasswordDialog() {
+  const bd = openModal(`${modalHead('Change password')}
+    <form id="cp-form"><div class="modal-body">
+      <input type="text" autocomplete="username" value="${esc(state.user.username)}" hidden>
+      <label>Current password<input id="cp-cur" type="password" autocomplete="current-password" required></label>
+      <label>New password<input id="cp-new" type="password" autocomplete="new-password" minlength="6" required></label>
+      <label>Confirm new password<input id="cp-new2" type="password" autocomplete="new-password" minlength="6" required></label>
+      <div class="form-error hidden" id="cp-err"></div>
+      <p class="slabel">At least 6 characters. You'll be signed out on your other devices.</p>
+    </div>
+    <div class="modal-foot">
+      <button type="button" class="btn modal-x">Cancel</button>
+      <button type="submit" class="btn btn-primary">Update password</button>
+    </div></form>`, { width: 420 });
+  $('#cp-cur', bd).focus();
+  $('#cp-form', bd).onsubmit = async e => {
+    e.preventDefault();
+    const n = $('#cp-new', bd).value;
+    if (n !== $('#cp-new2', bd).value) { authNote('#cp-err', 'New passwords do not match'); return; }
+    try {
+      await api('/api/me/password', { method: 'POST', body: JSON.stringify({ current_password: $('#cp-cur', bd).value, new_password: n }) });
+      bd.close();
+      toast('Password updated');
+    } catch (err) { if (state.user) authNote('#cp-err', err.message); }
+  };
 }
 function toggleTheme() {
   state.theme = state.theme === 'dark' ? 'light' : 'dark';
@@ -348,14 +515,15 @@ $('#btn-account').onclick = e => {
   const u = state.user;
   if (!u) return;
   const r = e.currentTarget.getBoundingClientRect();
-  ctxMenu(r.right - 210, r.bottom + 6, [
-    { head: true, label: `${u.display_name} · @${u.username}` },
+  ctxMenu(r.right - 240, r.bottom + 8, [
+    { head: true, label: u.display_name, sub: '@' + u.username, avatar: (u.display_name || u.username)[0] },
     '-',
     { label: 'Downloads', icon: ICONS.download, fn: () => navigate('downloads') },
     { label: 'My links', icon: ICONS.link, fn: () => navigate('links') },
     '-',
     { label: state.theme === 'dark' ? 'Light mode' : 'Dark mode',
       icon: state.theme === 'dark' ? ICONS.sun : ICONS.moon, fn: toggleTheme },
+    { label: 'Change password…', icon: ICONS.key, fn: changePasswordDialog },
     '-',
     { label: 'Sign out', icon: ICONS.logout, danger: true,
       fn: () => confirmModal('Sign out', `Sign out of @${u.username}?`, doLogout, false) },
@@ -367,28 +535,124 @@ const TITLES = {
   drive: 'My Drive', shared: 'Shared with me', spaces: 'Shared Spaces', gallery: 'Gallery',
   links: 'My Links', downloads: 'Downloads', cdn: 'CDN', keys: 'API keys',
   'admin-overview': 'Overview', 'admin-users': 'Users',
-  'admin-storage': 'Storage', 'admin-host': 'File explorer', 'admin-api': 'API keys',
+  'admin-storage': 'Storage', 'admin-host': 'File explorer', 'admin-api': 'All API keys',
   'admin-telegram': 'Telegram',
 };
+// [section, label, icon, required role]
+const NAV = [
+  ['drive', 'My Drive', 'drive'], ['shared', 'Shared with me', 'users'], ['spaces', 'Shared Spaces', 'cloud'],
+  ['gallery', 'Gallery', 'photo'], ['links', 'My Links', 'link'], ['downloads', 'Downloads', 'download'],
+  ['cdn', 'CDN', 'globe', 'developer'], ['keys', 'API keys', 'key', 'developer'],
+  ['admin-overview', 'Overview', 'chart', 'admin'], ['admin-users', 'Users', 'user', 'admin'],
+  ['admin-storage', 'Storage', 'server', 'admin'], ['admin-host', 'File explorer', 'monitor', 'admin'],
+  ['admin-telegram', 'Telegram', 'send', 'admin'], ['admin-api', 'All API keys', 'key', 'admin'],
+];
+const TABS = [['drive', 'Drive', 'drive'], ['spaces', 'Spaces', 'cloud'], null, ['gallery', 'Gallery', 'photo']];
+const canSee = role => !role || (role === 'admin' ? state.user.role === 'admin' : isDevRole());
+function renderNav() {
+  const item = ([id, label, icon]) =>
+    `<a data-nav="${id}" href="#/${id}" class="nav-item" title="${label}">${ICONS[icon]}<span>${label}</span></a>`;
+  const vis = NAV.filter(n => canSee(n[3])), admin = vis.filter(n => n[3] === 'admin');
+  $('#nav').innerHTML = vis.filter(n => n[3] !== 'admin').map(item).join('') +
+    (admin.length ? `<div class="nav-label">Admin</div>${admin.map(item).join('')}` : '');
+  $('#tabbar').innerHTML = TABS.map(t => t
+    ? `<a data-nav="${t[0]}" href="#/${t[0]}" class="tab-item">${ICONS[t[2]]}<span>${t[1]}</span></a>`
+    : `<button class="tab-new" id="tab-new" aria-label="New">${ICONS.plus}</button>`).join('') +
+    `<button class="tab-item" id="tab-more">${ICONS.menu}<span>Menu</span></button>`;
+  $$('[data-nav]').forEach(n => n.onclick = e => {
+    if (e.ctrlKey || e.metaKey || e.shiftKey) return; // let the browser open a new tab
+    e.preventDefault();
+    navigate(n.dataset.nav);
+  });
+  $('#tab-new').onclick = newMenu;
+  $('#tab-more').onclick = openSidebar;
+}
 function navigate(section, folderId = null) {
   applyNav({ s: section, f: folderId, b: null, n: section });
-  if (section !== 'drive') pushNav(); // drive pushes inside loadFolder
+  if (state.section !== 'drive') pushNav(); // drive pushes inside loadFolder
+}
+
+/* URL routes — every page is addressable, so refresh, bookmarks and new tabs
+   land on the same view:
+     #/drive[/folder]  #/shared/folder  #/spaces/folder  #/cdn[/folder]
+     #/admin-users/user[/folder]  #/admin-host[/host/path]
+     #/admin-telegram[/history|/settings]  #/<section>  */
+function routeOf(h) {
+  const tail = h.f ? '/' + h.f : '';
+  if (h.s === 'drive') {
+    if (h.b) return `#/admin-users/${h.b.id}${tail}`;
+    return `#/${tail && ['shared', 'spaces'].includes(h.n) ? h.n : 'drive'}${tail}`;
+  }
+  if (h.s === 'cdn') return '#/cdn' + tail;
+  if (h.s === 'admin-host') return '#/admin-host' + (h.p ? h.p.split('/').map(encodeURIComponent).join('/') : '');
+  if (h.s === 'admin-telegram' && h.t && h.t !== 'downloads') return `#/admin-telegram/${h.t}`;
+  return '#/' + h.s;
+}
+function parseRoute(hash) {
+  const m = hash.match(/^#\/([\w-]+)(\/.*)?$/);
+  if (!m || !TITLES[m[1]]) return null;
+  const s = m[1], rest = m[2] || '';
+  if (s === 'admin-host') {
+    let p = null;
+    try { p = decodeURIComponent(rest) || null; } catch { /* malformed escape → This PC */ }
+    return { s, f: null, b: null, n: s, p };
+  }
+  if (s === 'admin-telegram') {
+    return { s, f: null, b: null, n: s, t: TG_PAGES.find(p => p[0] === rest.slice(1))?.[0] || 'downloads' };
+  }
+  const [a, b] = rest.split('/').filter(Boolean).map(x => /^\d+$/.test(x) ? +x : null);
+  if (s === 'admin-users' && a) return { s: 'drive', f: b || null, b: { id: a }, n: s };
+  if (a && ['drive', 'shared', 'spaces'].includes(s)) return { s: 'drive', f: a, b: null, n: s };
+  return { s, f: s === 'cdn' ? a || null : null, b: null, n: s };
+}
+function clearRoute() { history.replaceState(null, '', location.pathname); }
+// sections the user's role can't open bounce to their drive
+function allowedNav(h) {
+  const role = NAV.find(n => n[0] === (h.b ? 'admin-users' : h.s))?.[3];
+  return canSee(role) ? h : { s: 'drive', f: null, b: null, n: 'drive' };
 }
 
 // applyNav renders a navigation state without touching history.
-// h = {s: section, f: folderId, b: browseUser|null, n: highlighted nav item}
+// h = {s: section, f: folderId, b: browseUser|null, n: highlighted nav item,
+//      p: explorer path (admin-host only; absent = keep the current one)}
+let navSeq = 0;
 function applyNav(h) {
+  h = allowedNav(h);
+  const seq = ++navSeq;
   state.section = h.s || 'drive';
-  // developer-only sections bounce non-devs back to drive
-  if (['cdn', 'keys'].includes(state.section) &&
-      state.user.role !== 'developer' && state.user.role !== 'admin') {
-    state.section = 'drive';
-    h = { ...h, s: 'drive', f: null };
-  }
+  state.nav = h.n || state.section;
   state.selected = null;
   state.browseUser = h.b || null;
   closeSidebar();
-  $$('.nav-item').forEach(n => n.classList.toggle('active', n.dataset.nav === h.n));
+  closeCtx();
+  $$('[data-nav]').forEach(n => {
+    n.classList.toggle('active', n.dataset.nav === state.nav);
+    n.toggleAttribute('aria-current', n.dataset.nav === state.nav);
+  });
+  $('#tab-more').classList.toggle('active', !TABS.some(t => t && t[0] === state.nav));
+  // a fresh container per page: late responses for the previous page render
+  // into the detached one instead of over the new page
+  const old = $('#content'), fresh = old.cloneNode(false);
+  fresh.innerHTML = LOADING;
+  old.replaceWith(fresh);
+  if (h.b && !h.b.username) { // deep link: only the id is in the URL
+    api('/api/admin/users').then(d => {
+      if (seq !== navSeq) return;
+      const u = (d.items || []).find(x => x.id === h.b.id);
+      if (u) applyNav({ ...h, b: { id: u.id, username: u.username } });
+      else { toast('User not found', true); navigate('admin-users'); }
+    }).catch(err => { fresh.innerHTML = `<div class="empty-state"><h3>${esc(err.message)}</h3></div>`; });
+    return;
+  }
+  if (state.section === 'cdn') cdnFolder = h.f || null;
+  if (state.section === 'admin-telegram') tgPage = h.t || 'downloads';
+  if (state.section === 'admin-host' && 'p' in h && h.p !== hx.path) {
+    // keep the explorer's own back/forward in step with the browser's
+    if (hx.back.at(-1) === h.p && hx.back.length) hx.fwd.push(hx.path), hx.back.pop();
+    else if (hx.fwd.at(-1) === h.p && hx.fwd.length) hx.back.push(hx.path), hx.fwd.pop();
+    hx.path = h.p;
+    hx.sel.clear(); hx.anchor = -1; hx.search = null; hx.filter = ''; hx.kind = '';
+  }
   const sec = state.section;
   if (sec !== 'downloads' && dlTimer) { clearInterval(dlTimer); dlTimer = null; }
   if (sec !== 'admin-telegram' && tgTimer) { clearInterval(tgTimer); tgTimer = null; }
@@ -410,32 +674,36 @@ function applyNav(h) {
   else if (sec === 'admin-host') renderHost();
   else if (sec === 'admin-telegram') renderTelegram();
   if (sec !== 'drive') renderBreadcrumb();
+  document.title = `${TITLES[state.nav] || 'My Drive'} · CloudDrive`;
 }
 
 /* ---------------- browser history ---------------- */
 function navSnapshot() {
-  const navEl = $('.nav-item.active');
+  const s = state.section, b = state.browseUser;
   return {
-    s: state.section,
-    f: state.section === 'drive' ? state.folderId ?? null : null,
-    b: state.browseUser,
-    n: navEl ? navEl.dataset.nav : null,
+    s, n: state.nav,
+    f: s === 'drive' ? state.folderId ?? null : s === 'cdn' ? cdnFolder : null,
+    b: b ? { id: b.id, username: b.username } : null,
+    ...(s === 'admin-host' ? { p: hx.path } : {}),
+    ...(s === 'admin-telegram' ? { t: tgPage } : {}),
   };
 }
 function pushNav() {
-  const ns = navSnapshot();
-  const cur = history.state;
-  const same = cur && cur.s === ns.s && cur.f === ns.f && cur.n === ns.n &&
-    (cur.b?.id || null) === (ns.b?.id || null);
-  // identical state (e.g. refresh after an edit) → replace, don't stack dupes
-  (same ? history.replaceState : history.pushState).call(history, ns, '');
+  const ns = navSnapshot(), url = routeOf(ns);
+  // same place (e.g. refresh after an edit) → replace, don't stack dupes
+  (location.hash === url ? history.replaceState : history.pushState).call(history, ns, '', url);
 }
+// correct the current entry in place (path normalised, folder vanished…)
+function syncNav() { const ns = navSnapshot(); history.replaceState(ns, '', routeOf(ns)); }
+// fires for back/forward and for a hash typed into the address bar
 window.addEventListener('popstate', e => {
+  const t = resetTokenFromHash();
+  if (t) { showReset(t); return; }
   if (!state.user) return; // on the login page — nothing to restore
-  const h = e.state;
-  applyNav(h && h.s ? h : { s: 'drive', f: null, b: null, n: 'drive' });
+  $$('.modal-backdrop').forEach(b => b.remove());
+  if (lbItems) closeLb();
+  applyNav((e.state?.s && e.state) || parseRoute(location.hash) || { s: 'drive', f: null, b: null, n: 'drive' });
 });
-$$('.nav-item').forEach(n => n.onclick = () => navigate(n.dataset.nav));
 function openSidebar() {
   $('.sidebar').classList.add('open');
   $('#sidebar-backdrop').classList.remove('hidden');
@@ -446,18 +714,19 @@ function closeSidebar() {
 }
 $('#btn-menu').onclick = openSidebar;
 $('#sidebar-backdrop').onclick = closeSidebar;
-$('#btn-new').onclick = e => {
+$('#btn-new').onclick = newMenu;
+function newMenu(e) {
   e.stopPropagation();
   const r = e.currentTarget.getBoundingClientRect();
   ctxMenu(r.left, r.bottom + 6, [
-    { label: 'Upload files', icon: ICONS.download, fn: () => $('#file-input').click() },
-    { label: 'New folder', icon: ICONS.folder, fn: () => newFolderDialog() },
+    { label: 'Upload files', icon: ICONS.upload, fn: () => $('#file-input').click() },
+    { label: 'New folder', icon: ICONS.folderPlus, fn: () => newFolderDialog() },
     { label: 'New shared space', icon: ICONS.cloud, fn: () => newSpaceDialog() },
-    { label: 'Download from URL…', icon: ICONS.download, fn: () => downloadFromUrlDialog() },
+    { label: 'Download from URL…', icon: ICONS.globe, fn: () => downloadFromUrlDialog() },
     '-',
-    { label: 'Downloads…', icon: ICONS.download, fn: () => navigate('downloads') },
+    { label: 'View downloads', icon: ICONS.download, fn: () => navigate('downloads') },
   ]);
-};
+}
 
 /* ---------------- drive ---------------- */
 function filesBase() {
@@ -466,15 +735,21 @@ function filesBase() {
 
 // admin: browse & manage another user's drive contents
 function browseUserFiles(u) {
-  applyNav({ s: 'drive', f: null, b: u, n: null }); // loadFolder pushes history
+  applyNav({ s: 'drive', f: null, b: u, n: 'admin-users' }); // loadFolder pushes history
 }
 
 async function loadFolder(folderId) {
   state.folderId = folderId;
+  state.selected = null;
+  clearTimeout(searchTimer);
+  $('#search-input').value = '';
+  pushNav();
   const c = $('#content');
-  c.innerHTML = '<div class="empty-state">Loading…</div>';
+  const stale = () => !c.isConnected || state.folderId !== folderId;
+  c.innerHTML = LOADING;
   try {
     const d = await api(filesBase() + (folderId ? `?parent=${folderId}` : ''));
+    if (stale()) return;
     state.items = d.items || [];
     state.breadcrumb = d.breadcrumb || [];
     state.folderPerm = d.permission || 'owner';
@@ -492,8 +767,8 @@ async function loadFolder(folderId) {
     }
     $('#btn-upload').disabled = !['owner', 'editor'].includes(state.folderPerm);
     $('#btn-folder').disabled = !['owner', 'editor'].includes(state.folderPerm);
-    pushNav();
   } catch (err) {
+    if (stale()) return;
     if (err.data?.locked) {
       c.innerHTML = `<div class="empty-state">${ICONS.lock}
         <h3>"${esc(err.data.name || 'This space')}" is password protected</h3>
@@ -504,7 +779,12 @@ async function loadFolder(folderId) {
       unlockSpaceDialog(err.data.space_id, err.data.name, () => loadFolder(folderId));
       return;
     }
-    c.innerHTML = `<div class="empty-state"><h3>${esc(err.message)}</h3></div>`;
+    state.items = []; state.breadcrumb = [];
+    renderBreadcrumb();
+    c.innerHTML = `<div class="empty-state">${ICONS.drive}<h3>${esc(err.message)}</h3>
+      <p>It may have been moved or deleted, or you no longer have access.</p>
+      <button class="btn" id="ld-home">Go to My Drive</button></div>`;
+    $('#ld-home', c).onclick = () => navigate('drive');
   }
 }
 
@@ -549,6 +829,7 @@ function renderBreadcrumb() {
     if (el.classList.contains('current')) return;
     loadFolder(el.dataset.id ? +el.dataset.id : null);
   });
+  bc.scrollLeft = bc.scrollWidth; // narrow screens: keep the current folder in view
 }
 
 function badges(f) {
@@ -567,8 +848,16 @@ function renderItems() {
       <h3>This folder is empty</h3><p>Upload files or create a folder to get started</p></div>`;
     return;
   }
+  const dots = `<button class="icon-btn act-dots" aria-label="More actions" title="More actions">${ICONS.dots}</button>`;
   if (state.view === 'grid') {
-    c.innerHTML = `<div class="file-grid">${items.map(f => {
+    const folders = items.filter(f => f.is_folder), files = items.filter(f => !f.is_folder);
+    const folderCard = f => `<div class="file-card folder-card" data-id="${f.id}">
+        <span class="ficon">${ICONS.folder}</span>
+        <div class="fc-meta"><div class="file-name" title="${esc(f.name)}">${esc(f.name)}</div>
+          ${badges(f) ? `<div class="file-meta">${badges(f)}</div>` : ''}</div>
+        ${dots}
+      </div>`;
+    const fileCard = f => {
       const m = f.mime_type || '';
       const thumb = m.startsWith('image/')
         ? `<img loading="lazy" src="/api/files/${f.id}/download?inline=1" alt="">`
@@ -577,21 +866,24 @@ function renderItems() {
           : fileIcon(f);
       return `<div class="file-card" data-id="${f.id}">
         <div class="file-thumb">${thumb}</div>
-        <div class="file-name" title="${esc(f.name)}">${esc(f.name)}</div>
-        <div class="file-meta">${f.is_folder ? 'Folder' : fmtSize(f.size)} ${badges(f)}</div>
-        <div class="card-actions"><button class="icon-btn act-dots">${ICONS.dots}</button></div>
+        <div class="fc-row"><div class="fc-meta"><div class="file-name" title="${esc(f.name)}">${esc(f.name)}</div>
+          <div class="file-meta">${fmtSize(f.size)} ${badges(f)}</div></div>${dots}</div>
       </div>`;
-    }).join('')}</div>`;
+    };
+    c.innerHTML =
+      (folders.length ? `<div class="section-title">Folders</div><div class="file-grid folder-grid">${folders.map(folderCard).join('')}</div>` : '') +
+      (files.length ? `<div class="section-title">Files</div><div class="file-grid">${files.map(fileCard).join('')}</div>` : '');
   } else {
     c.innerHTML = `<div class="file-table">
       <div class="file-row head"><span></span><span>Name</span><span>Size</span><span>Modified</span><span>Sharing</span><span></span></div>
       ${items.map(f => `<div class="file-row" data-id="${f.id}">
         <span class="ficon">${fileIcon(f)}</span>
-        <span class="fname">${esc(f.name)}</span>
+        <span class="fname"><span class="fn">${esc(f.name)}</span></span>
+        <span class="fsub">${f.is_folder ? 'Folder' : fmtSize(f.size)} · ${fmtDate(f.updated_at)} ${badges(f)}</span>
         <span class="fcell">${f.is_folder ? '—' : fmtSize(f.size)}</span>
         <span class="fcell">${fmtDate(f.updated_at)}</span>
         <span class="fcell">${badges(f)}</span>
-        <button class="icon-btn act-dots">${ICONS.dots}</button>
+        ${dots}
       </div>`).join('')}</div>`;
   }
   const coarse = matchMedia('(pointer: coarse)').matches;
@@ -602,7 +894,7 @@ function renderItems() {
     el.onclick = e => {
       if (e.target.closest('.act-dots')) return;
       if (coarse) { openItem(f); return; }
-      $$('.file-card.selected').forEach(x => x.classList.remove('selected'));
+      $$('.selected', c).forEach(x => x.classList.remove('selected'));
       el.classList.add('selected');
       state.selected = f;
     };
@@ -633,8 +925,8 @@ function fileCtxMenu(x, y, f) {
     entries.push({ label: 'Download', icon: ICONS.download, fn: () => downloadFile(f) });
   }
   entries.push('-');
-  if (isOwner) entries.push({ label: 'Cut', icon: ICONS.cut, fn: () => setClip(f, 'cut') });
-  if (isOwner) entries.push({ label: 'Copy', icon: ICONS.copy, fn: () => setClip(f, 'copy') });
+  if (isOwner) entries.push({ label: 'Cut', icon: ICONS.cut, kbd: 'Ctrl X', fn: () => setClip(f, 'cut') });
+  if (isOwner) entries.push({ label: 'Copy', icon: ICONS.copy, kbd: 'Ctrl C', fn: () => setClip(f, 'copy') });
   if (f.is_folder && state.clipboard && canWrite) {
     entries.push({ label: 'Paste into', icon: ICONS.paste, fn: () => pasteInto(f.id) });
   }
@@ -644,14 +936,14 @@ function fileCtxMenu(x, y, f) {
   }
   entries.push('-');
   if (isOwner) {
-    entries.push({ label: 'Rename', icon: ICONS.rename, fn: () => renameDialog(f) });
+    entries.push({ label: 'Rename', icon: ICONS.rename, kbd: 'F2', fn: () => renameDialog(f) });
     entries.push({ label: 'Move to…', icon: ICONS.move, fn: () => moveDialog(f) });
     entries.push({ label: 'Copy to…', icon: ICONS.copy, fn: () => copyToDialog(f) });
   }
   if (canWrite) entries.push({ label: 'Compress to .zip', icon: ICONS.zip, fn: () => compressItem(f) });
   if (isOwner) {
     entries.push('-');
-    entries.push({ label: 'Delete', icon: ICONS.trash, danger: true, fn: () => deleteItem(f) });
+    entries.push({ label: 'Delete', icon: ICONS.trash, danger: true, kbd: 'Del', fn: () => deleteItem(f) });
   }
   entries.push('-');
   entries.push({ label: 'Properties', icon: ICONS.info, fn: () => propertiesDialog(f) });
@@ -1264,12 +1556,13 @@ function cdnUpload(fileList) {
 
 function cdnOpenFolder(id) {
   cdnFolder = id || null;
+  pushNav();
   renderCDN();
 }
 
 async function renderCDN() {
   const c = $('#content');
-  c.innerHTML = '<div class="empty-state">Loading…</div>';
+  c.innerHTML = LOADING;
   try {
     let d;
     try {
@@ -1277,6 +1570,7 @@ async function renderCDN() {
     } catch (err) {
       if (!cdnFolder) throw err;
       cdnFolder = null; // folder vanished — fall back to root
+      syncNav();
       d = await api('/api/cdn');
     }
     const items = d.items || [];
@@ -1284,7 +1578,7 @@ async function renderCDN() {
     const bc = d.breadcrumb || [];
     const isAdmin = state.user.role === 'admin';
     const folderUrl = d.folder ? d.folder.url : d.base_url + '/cdn/';
-    const cols = 'grid-template-columns:34px 1.2fr 1.6fr 90px 130px 110px';
+    const cols = '--cols:34px 1.2fr 1.6fr 90px 130px 150px';
     const crumbs = `<div class="cdn-crumbs">
         <a class="crumb ${bc.length ? '' : 'current'}" data-id="">CDN</a>
         ${bc.map((b, i) => `<span class="sep">›</span><a class="crumb ${i === bc.length - 1 ? 'current' : ''}" data-id="${b.id}">${esc(b.name)}</a>`).join('')}
@@ -1296,34 +1590,37 @@ async function renderCDN() {
         <span style="display:flex;gap:8px;flex-wrap:wrap">
           <button class="btn" id="cdn-copy" title="Copy this ${d.folder ? 'folder' : 'CDN base'} URL — append a file name to it">${ICONS.copy} Copy ${d.folder ? 'folder' : 'CDN'} URL</button>
           ${isAdmin && !d.folder ? '<button class="btn" id="cdn-base">Set base URL</button>' : ''}
-          <button class="btn" id="cdn-mkdir">${ICONS.folder} New folder</button>
+          <button class="btn" id="cdn-mkdir">${ICONS.folderPlus} New folder</button>
           <button class="btn btn-primary cdn-up">${ICONS.upload} Upload files</button>
         </span>
       </div>
-      ${crumbs}
+      ${d.folder ? crumbs : ''}
       ${items.length || folders.length ? `<div class="file-table">
         <div class="file-row head" style="${cols}">
           <span></span><span>Name</span><span>CDN URL</span><span>Size</span><span>Published</span><span></span></div>
         ${folders.map(f => `<div class="file-row cdn-folder" data-fid="${f.id}" style="${cols};cursor:pointer">
           <span class="ficon">${ICONS.folder}</span>
-          <span class="fname" title="${esc(f.name)}">${esc(f.name)}</span>
+          <span class="fname" title="${esc(f.name)}"><span class="fn">${esc(f.name)}</span></span>
+          <span class="fsub">${f.items} item${f.items === 1 ? '' : 's'} · ${fmtDate(f.created_at)}</span>
           <span class="fcell lurl" title="${esc(f.url)}">${esc(f.url)}</span>
           <span class="fcell">${f.items} item${f.items === 1 ? '' : 's'}</span>
           <span class="fcell">${fmtDate(f.created_at)}</span>
-          <span style="display:flex;gap:2px">
+          <span class="row-acts">
             <button class="icon-btn cdn-copy" data-url="${esc(f.url)}" title="Copy folder URL">${ICONS.link}</button>
             <button class="icon-btn cdn-fdel" title="Delete folder">${ICONS.trash}</button>
           </span>
         </div>`).join('')}
-        ${items.map(o => `<div class="file-row" data-id="${o.id}" style="${cols}">
+        ${items.map(o => `<div class="file-row cdn-obj" data-id="${o.id}" style="${cols}">
           <span class="ficon">${fileIcon({ name: o.name, mime_type: o.mime_type })}</span>
-          <span class="fname" title="${esc(o.name)}">${esc(o.name)}</span>
+          <span class="fname" title="${esc(o.name)}"><span class="fn">${esc(o.name)}</span></span>
+          <span class="fsub">${fmtSize(o.size)} · ${fmtDate(o.created_at)}</span>
           <span class="fcell lurl" title="${esc(o.url)}"><a href="${esc(o.url)}" target="_blank" rel="noopener" style="color:var(--accent-dark)">${esc(o.url)}</a></span>
           <span class="fcell">${fmtSize(o.size)}</span>
           <span class="fcell">${fmtDate(o.created_at)}</span>
-          <span style="display:flex;gap:2px">
+          <span class="row-acts">
+            <button class="icon-btn cdn-view" title="Preview">${ICONS.eye}</button>
             <button class="icon-btn cdn-copy" data-url="${esc(o.url)}" title="Copy URL">${ICONS.link}</button>
-            <a class="icon-btn" href="${esc(o.url)}?download=1" title="Download">${ICONS.download}</a>
+            <a class="icon-btn cdn-dl" href="${esc(o.url)}?download=1" title="Download">${ICONS.download}</a>
             <button class="icon-btn cdn-del" title="Delete">${ICONS.trash}</button>
           </span>
         </div>`).join('')}
@@ -1362,6 +1659,14 @@ async function renderCDN() {
     $$('.cdn-copy', c).forEach(b => b.onclick = e => {
       e.stopPropagation();
       copyText(b.dataset.url, 'CDN URL copied');
+    });
+    // previews load through this origin even when a custom CDN base URL is set
+    const pv = items.map(o => {
+      const src = '/cdn/' + o.key.split('/').map(encodeURIComponent).join('/');
+      return { id: o.id, name: o.name, mime_type: o.mime_type, publicSrc: src, publicDl: src + '?download=1', publicStream: `/api/cdn/${o.id}/stream` };
+    });
+    $$('.cdn-obj', c).forEach((row, i) => row.onclick = e => {
+      if (e.target.closest('.cdn-view') || !e.target.closest('a, button')) openLightbox(pv, i);
     });
     $$('.cdn-folder', c).forEach(row => row.onclick = () => cdnOpenFolder(+row.dataset.fid));
     $$('.cdn-fdel', c).forEach(b => b.onclick = e => {
@@ -1431,7 +1736,7 @@ const scopePills = s => (s || '').split(',').map(x => `<span class="pill">${esc(
 
 async function renderAPIKeys() {
   const c = $('#content');
-  c.innerHTML = '<div class="empty-state">Loading…</div>';
+  c.innerHTML = LOADING;
   try {
     const d = await api('/api/keys');
     const items = d.items || [];
@@ -1445,16 +1750,18 @@ async function renderAPIKeys() {
         </span>
       </div>
       ${items.length ? `<div class="file-table">
-        <div class="file-row head" style="grid-template-columns:1.1fr 1.2fr 1.4fr 80px 110px 110px 100px">
-          <span>Name</span><span>Key</span><span>Scopes</span><span>Status</span><span>Last used</span><span>Created</span><span></span></div>
-        ${items.map(k => `<div class="file-row" data-id="${k.id}" style="grid-template-columns:1.1fr 1.2fr 1.4fr 80px 110px 110px 100px">
-          <span class="fname" title="${esc(k.name || 'Unnamed')}">${esc(k.name || 'Unnamed')}</span>
+        <div class="file-row head" style="--cols:34px 1.1fr 1.2fr 1.4fr 80px 110px 110px 116px">
+          <span></span><span>Name</span><span>Key</span><span>Scopes</span><span>Status</span><span>Last used</span><span>Created</span><span></span></div>
+        ${items.map(k => `<div class="file-row" data-id="${k.id}" style="--cols:34px 1.1fr 1.2fr 1.4fr 80px 110px 110px 116px">
+          <span class="ficon tint">${ICONS.key}</span>
+          <span class="fname" title="${esc(k.name || 'Unnamed')}"><span class="fn">${esc(k.name || 'Unnamed')}</span></span>
+          <span class="fsub"><span class="pill ${k.revoked ? 'revoked">revoked' : 'editor">active'}</span> ${esc(k.scopes)} · ${k.last_used_at ? 'used ' + fmtDate(k.last_used_at) : 'never used'}</span>
           <span class="fcell" style="font-family:monospace">${esc(k.prefix)}…</span>
           <span class="fcell">${scopePills(k.scopes)}</span>
-          <span class="fcell">${k.revoked ? '<span class="pill" style="color:var(--red)">revoked</span>' : '<span class="pill" style="color:var(--green,#22a06b)">active</span>'}</span>
+          <span class="fcell"><span class="pill ${k.revoked ? 'revoked">revoked' : 'editor">active'}</span></span>
           <span class="fcell">${k.last_used_at ? fmtDate(k.last_used_at) : 'never'}</span>
           <span class="fcell">${fmtDate(k.created_at)}</span>
-          <span style="display:flex;gap:2px">
+          <span class="row-acts">
             <button class="icon-btn api-edit" title="Edit name / scopes">${ICONS.rename}</button>
             <button class="icon-btn api-rev" title="${k.revoked ? 'Re-enable' : 'Revoke'}">${k.revoked ? ICONS.retry : ICONS.stop}</button>
             <button class="icon-btn api-del" title="Delete">${ICONS.trash}</button>
@@ -1553,21 +1860,23 @@ function apiKeyShowOnce(key) {
 /* ---------------- admin: all users' API keys ---------------- */
 async function renderAdminAPIKeys() {
   const c = $('#content');
-  c.innerHTML = '<div class="empty-state">Loading…</div>';
+  c.innerHTML = LOADING;
   try {
     const d = await api('/api/admin/keys');
     const items = d.items || [];
     c.innerHTML = items.length ? `<div class="file-table">
-      <div class="file-row head" style="grid-template-columns:1fr 1.1fr 1.2fr 1.3fr 80px 110px 90px">
-        <span>Owner</span><span>Name</span><span>Key</span><span>Scopes</span><span>Status</span><span>Last used</span><span></span></div>
-      ${items.map(k => `<div class="file-row" data-id="${k.id}" style="grid-template-columns:1fr 1.1fr 1.2fr 1.3fr 80px 110px 90px">
-        <span class="fname">@${esc(k.owner_name)}</span>
+      <div class="file-row head" style="--cols:34px 1fr 1.1fr 1.2fr 1.3fr 80px 110px 80px">
+        <span></span><span>Owner</span><span>Name</span><span>Key</span><span>Scopes</span><span>Status</span><span>Last used</span><span></span></div>
+      ${items.map(k => `<div class="file-row" data-id="${k.id}" style="--cols:34px 1fr 1.1fr 1.2fr 1.3fr 80px 110px 80px">
+        <span class="ficon tint">${ICONS.key}</span>
+        <span class="fname"><span class="fn">@${esc(k.owner_name)}</span></span>
+        <span class="fsub"><span class="pill ${k.revoked ? 'revoked">revoked' : 'editor">active'}</span> ${esc(k.name || 'Unnamed')} · ${esc(k.scopes)}</span>
         <span class="fcell">${esc(k.name || 'Unnamed')}</span>
         <span class="fcell" style="font-family:monospace">${esc(k.prefix)}…</span>
         <span class="fcell">${scopePills(k.scopes)}</span>
-        <span class="fcell">${k.revoked ? '<span class="pill" style="color:var(--red)">revoked</span>' : '<span class="pill" style="color:var(--green,#22a06b)">active</span>'}</span>
+        <span class="fcell"><span class="pill ${k.revoked ? 'revoked">revoked' : 'editor">active'}</span></span>
         <span class="fcell">${k.last_used_at ? fmtDate(k.last_used_at) : 'never'}</span>
-        <span style="display:flex;gap:2px">
+        <span class="row-acts">
           <button class="icon-btn api-rev" title="${k.revoked ? 'Re-enable' : 'Revoke'}">${k.revoked ? ICONS.retry : ICONS.stop}</button>
           <button class="icon-btn api-del" title="Delete">${ICONS.trash}</button>
         </span>
@@ -1618,7 +1927,9 @@ $('#search-input').addEventListener('input', e => {
   const q = e.target.value.trim();
   searchTimer = setTimeout(async () => {
     if (!q) { loadFolder(state.folderId); return; }
+    const c = $('#content');
     const d = await api(`${filesBase()}?q=${encodeURIComponent(q)}`);
+    if (!c.isConnected || e.target.value.trim() !== q) return;
     state.items = d.items || [];
     $('#breadcrumbs').innerHTML = `<span class="crumb current">Search: "${esc(q)}"</span>`;
     renderItems();
@@ -1638,7 +1949,7 @@ $$('#view-toggle button').forEach(b => b.classList.toggle('active', b.dataset.vi
 /* ---------------- shared with me ---------------- */
 async function renderShared() {
   const c = $('#content');
-  c.innerHTML = '<div class="empty-state">Loading…</div>';
+  c.innerHTML = LOADING;
   try {
     const d = await api('/api/shared');
     const items = d.items || [];
@@ -1652,7 +1963,8 @@ async function renderShared() {
       <div class="file-row head"><span></span><span>Name</span><span>Shared by</span><span>Permission</span><span>Date</span><span></span></div>
       ${items.map(sh => `<div class="file-row" data-id="${sh.file_id}" data-folder="${sh.file_is_folder ? 1 : 0}">
         <span class="ficon">${sh.file_is_folder ? ICONS.folder : fileIcon({ mime_type: sh.file_mime })}</span>
-        <span class="fname">${esc(sh.file_name)}</span>
+        <span class="fname"><span class="fn">${esc(sh.file_name)}</span></span>
+        <span class="fsub">@${esc(sh.owner_username)} · ${fmtDate(sh.created_at)} <span class="pill ${sh.permission}">${sh.permission}</span></span>
         <span class="fcell">@${esc(sh.owner_username)}</span>
         <span class="fcell"><span class="pill ${sh.permission}">${sh.permission}</span></span>
         <span class="fcell">${fmtDate(sh.created_at)}</span>
@@ -1689,20 +2001,21 @@ async function openShared(sh) {
 /* ---------------- shared spaces ---------------- */
 async function renderSpaces() {
   const c = $('#content');
-  c.innerHTML = '<div class="empty-state">Loading…</div>';
+  c.innerHTML = LOADING;
   try {
     const d = await api('/api/spaces');
     const spaces = d.items || [];
     c.innerHTML = `<div class="admin-head"><h3>Shared Spaces</h3>
-        <button class="btn btn-primary" id="sp-new">+ New space</button></div>
-      <p class="fcell" style="margin:-10px 0 14px">Spaces are open to every account — anyone can browse, share and upload files.</p>
+        <button class="btn btn-primary" id="sp-new">${ICONS.plus} New space</button></div>
+      <p class="slabel" style="margin:-6px 0 16px">Spaces are open to every account — anyone can browse, share and upload files.</p>
       ${spaces.length ? `<div class="file-table">
-        <div class="file-row head" style="grid-template-columns:34px 1fr 160px 150px 80px 130px 40px"><span></span><span>Name</span><span>Owner</span><span>Access</span><span>Items</span><span>Created</span><span></span></div>
-        ${spaces.map(sp => `<div class="file-row" data-id="${sp.id}" style="grid-template-columns:34px 1fr 160px 150px 80px 130px 40px">
-          <span class="ficon">${ICONS.cloud}</span>
-          <span class="fname">${esc(sp.name)}</span>
+        <div class="file-row head" style="--cols:34px 1fr 160px 150px 80px 130px 40px"><span></span><span>Name</span><span>Owner</span><span>Access</span><span>Items</span><span>Created</span><span></span></div>
+        ${spaces.map(sp => `<div class="file-row" data-id="${sp.id}" style="--cols:34px 1fr 160px 150px 80px 130px 40px">
+          <span class="ficon tint">${ICONS.cloud}</span>
+          <span class="fname"><span class="fn">${esc(sp.name)}</span></span>
+          <span class="fsub">${sp.protected ? ICONS.lock : ''}@${esc(sp.owner_name)} · ${sp.item_count ?? 0} item${sp.item_count === 1 ? '' : 's'}</span>
           <span class="fcell">@${esc(sp.owner_name)}${sp.permission === 'owner' ? ' (you)' : ''}</span>
-          <span class="fcell"><span class="pill ${sp.permission === 'owner' ? 'admin' : sp.permission}">${sp.permission === 'owner' ? 'owner' : sp.permission === 'locked' ? 'password required' : sp.permission === 'editor' ? 'everyone can edit' : 'view only'}</span>${sp.protected ? ` <span class="pill viewer" title="Password protected">${ICONS.lock}</span>` : ''}</span>
+          <span class="fcell"><span class="pill ${sp.permission === 'owner' ? 'admin' : sp.permission}">${sp.permission === 'owner' ? 'owner' : sp.permission === 'locked' ? 'password required' : sp.permission === 'editor' ? 'everyone can edit' : 'view only'}</span>${sp.protected ? ` <span class="pill viewer" title="Password protected" style="display:inline-flex;vertical-align:middle">${ICONS.lock}</span>` : ''}</span>
           <span class="fcell">${sp.item_count ?? 0}</span>
           <span class="fcell">${fmtDate(sp.created_at)}</span>
           <button class="icon-btn act-dots">${ICONS.dots}</button>
@@ -1773,7 +2086,7 @@ function newSpaceDialog() {
 /* ---------------- gallery ---------------- */
 async function renderGallery() {
   const c = $('#content');
-  c.innerHTML = '<div class="empty-state">Loading…</div>';
+  c.innerHTML = LOADING;
   try {
     const d = await api('/api/gallery');
     const items = d.items || [];
@@ -1799,7 +2112,7 @@ async function renderGallery() {
 /* ---------------- my links ---------------- */
 async function renderMyLinks() {
   const c = $('#content');
-  c.innerHTML = '<div class="empty-state">Loading…</div>';
+  c.innerHTML = LOADING;
   try {
     const d = await api('/api/links');
     const items = d.items || [];
@@ -1809,13 +2122,14 @@ async function renderMyLinks() {
       return;
     }
     c.innerHTML = `<div class="file-table">
-      <div class="file-row head" style="grid-template-columns:34px 1fr 110px 140px 1fr 80px">
+      <div class="file-row head" style="--cols:34px 1fr 110px 140px 1fr 80px">
         <span></span><span>File</span><span>Access</span><span>Expires</span><span>Link</span><span></span></div>
       ${items.map(l => {
         const url = `${location.origin}/s/${l.token}`;
-        return `<div class="file-row" data-id="${l.id}" style="grid-template-columns:34px 1fr 110px 140px 1fr 80px">
+        return `<div class="file-row" data-id="${l.id}" style="--cols:34px 1fr 110px 140px 1fr 80px">
           <span class="ficon">${l.is_folder ? ICONS.folder : ICONS.file}</span>
-          <span class="fname">${esc(l.file_name)}</span>
+          <span class="fname"><span class="fn">${esc(l.file_name)}</span></span>
+          <span class="fsub">${{ viewer: 'Viewer', restricted: 'View only', editor: 'Editor' }[l.permission] || esc(l.permission)} · ${l.expires_at ? 'expires ' + fmtDate(l.expires_at) : 'never expires'}</span>
           <span class="fcell"><select class="sh-perm lk-perm" title="Link access">
             <option value="viewer" ${l.permission === 'viewer' ? 'selected' : ''}>Viewer</option>
             <option value="restricted" ${l.permission === 'restricted' ? 'selected' : ''}>View only</option>
@@ -1823,7 +2137,7 @@ async function renderMyLinks() {
           </select></span>
           <span class="fcell">${l.expires_at ? fmtDate(l.expires_at) : 'Never'}</span>
           <span class="fcell lurl" style="direction:rtl;text-align:left">${esc(url)}</span>
-          <span style="display:flex;gap:2px">
+          <span class="row-acts">
             <button class="icon-btn lk-copy" data-url="${esc(url)}" title="Copy">${ICONS.copy}</button>
             <button class="icon-btn lk-del" title="Delete">${ICONS.trash}</button>
           </span>
@@ -1857,15 +2171,23 @@ async function renderAdminOverview() {
   const c = $('#content');
   try {
     const st = await api('/api/admin/stats');
+    const card = (icon, num, label, to) =>
+      `<a class="stat-card stat-link" href="#/${to}" data-to="${to}"><span class="sicon">${ICONS[icon]}</span>
+        <div><div class="snum">${num}</div><div class="slabel">${label}</div></div></a>`;
     c.innerHTML = `<div class="section-title">System overview</div>
       <div class="stat-cards">
-        <div class="stat-card"><div class="snum">${st.users}</div><div class="slabel">Users</div></div>
-        <div class="stat-card"><div class="snum">${st.files}</div><div class="slabel">Files</div></div>
-        <div class="stat-card"><div class="snum">${st.folders}</div><div class="slabel">Folders</div></div>
-        <div class="stat-card"><div class="snum">${fmtSize(st.total_bytes)}</div><div class="slabel">Storage used</div></div>
-        <div class="stat-card"><div class="snum">${st.shares}</div><div class="slabel">Shares</div></div>
-        <div class="stat-card"><div class="snum">${st.links}</div><div class="slabel">Public links</div></div>
+        ${card('server', fmtSize(st.total_bytes), 'Storage used', 'admin-storage')}
+        ${card('user', st.users, 'Users', 'admin-users')}
+        ${card('copy', st.files, 'Files', 'drive')}
+        ${card('drive', st.folders, 'Folders', 'drive')}
+        ${card('share', st.shares, 'Shares', 'shared')}
+        ${card('link', st.links, 'Public links', 'links')}
       </div>`;
+    $$('.stat-link', c).forEach(a => a.onclick = e => {
+      if (e.ctrlKey || e.metaKey || e.shiftKey) return;
+      e.preventDefault();
+      navigate(a.dataset.to);
+    });
   } catch (err) {
     c.innerHTML = `<div class="empty-state"><h3>${esc(err.message)}</h3></div>`;
   }
@@ -1873,32 +2195,32 @@ async function renderAdminOverview() {
 
 async function renderAdminUsers() {
   const c = $('#content');
-  c.innerHTML = '<div class="empty-state">Loading…</div>';
+  c.innerHTML = LOADING;
   try {
     const d = await api('/api/admin/users');
     const users = d.items || [];
     const cfg = await api('/api/admin/settings').catch(() => ({ registration_enabled: true }));
     const pending = users.filter(u => u.status === 'pending');
+    const resets = users.filter(u => u.reset_requested_at);
     c.innerHTML = `
-      <div style="display:flex;justify-content:space-between;align-items:center;margin:8px 0 14px">
-        <div class="section-title" style="margin:0">User accounts${pending.length ? ` <span class="pill pending">${pending.length} pending</span>` : ''}</div>
-        <button class="btn btn-primary" id="au-new">+ New user</button>
+      <div class="admin-head">
+        <h3>User accounts${pending.length ? ` <span class="pill pending">${pending.length} pending</span>` : ''}${resets.length ? ` <span class="pill pending">${resets.length} password reset${resets.length === 1 ? '' : 's'} requested</span>` : ''}</h3>
+        <button class="btn btn-primary" id="au-new">${ICONS.plus} New user</button>
       </div>
-      <label style="display:flex;align-items:center;gap:8px;font-size:13.5px;margin-bottom:14px;cursor:pointer">
-        <input type="checkbox" id="au-reg" ${cfg.registration_enabled ? 'checked' : ''}>
-        Allow public sign-up — visitors can create their own account from the sign-in page
-      </label>
-      <label style="display:flex;align-items:center;gap:8px;font-size:13.5px;margin-bottom:14px">
-        Max concurrent downloads
-        <input type="number" id="au-dlim" min="1" max="50" value="${cfg.download_limit}" style="width:64px">
-      </label>
+      <div class="settings-card">
+        <label><span><b>Public sign-up</b><small>Visitors can create their own account from the sign-in page</small></span>
+          <input type="checkbox" class="switch" id="au-reg" ${cfg.registration_enabled ? 'checked' : ''}></label>
+        <label><span><b>Concurrent downloads</b><small>How many remote downloads run at the same time</small></span>
+          <input type="number" id="au-dlim" min="1" max="50" value="${cfg.download_limit}"></label>
+      </div>
       <div class="admin-table">
         <div class="admin-row head"><span></span><span>User</span><span>Username</span><span>Role</span><span>Storage</span><span>Joined</span><span></span></div>
         ${users.map(u => `<div class="admin-row" data-id="${u.id}">
-          <div class="avatar" style="width:30px;height:30px;font-size:12px">${esc(u.display_name[0].toUpperCase())}</div>
-          <span class="u-browse" style="font-weight:550;cursor:pointer" title="Browse this user's files">${esc(u.display_name)}</span>
+          <div class="avatar sm">${esc(u.display_name[0].toUpperCase())}</div>
+          <span class="fname u-browse" title="Browse this user's files"><span class="fn">${esc(u.display_name)}</span>${u.status === 'pending' ? '<span class="pill pending">pending</span>' : ''}${u.reset_requested_at ? `<span class="pill pending" title="Requested ${fmtDate(u.reset_requested_at)}">reset requested</span>` : ''}</span>
+          <span class="fsub">@${esc(u.username)} · ${fmtSize(u.used_bytes)} <span class="pill ${u.role}">${u.role}</span></span>
           <span class="fcell">@${esc(u.username)}</span>
-          <span><span class="pill ${u.role}">${u.role}</span>${u.status === 'pending' ? ' <span class="pill pending">pending</span>' : ''}</span>
+          <span class="fcell"><span class="pill ${u.role}">${u.role}</span></span>
           <span class="fcell">${fmtSize(u.used_bytes)}</span>
           <span class="fcell">${fmtDate(u.created_at)}</span>
           <button class="icon-btn act-dots">${ICONS.dots}</button>
@@ -1937,7 +2259,15 @@ async function renderAdminUsers() {
             } },
           ] : []),
           { label: 'Edit user', icon: ICONS.rename, fn: () => editUserDialog(u) },
-          { label: 'Reset password', icon: ICONS.info, fn: () => resetPwDialog(u) },
+          { label: 'Reset password…', icon: ICONS.key, fn: () => resetPwDialog(u) },
+          ...(u.reset_requested_at ? [
+            { label: 'Dismiss reset request', icon: ICONS.x, fn: async () => {
+              try {
+                await api(`/api/admin/users/${u.id}/reset-request`, { method: 'DELETE' });
+                renderAdminUsers();
+              } catch (err) { toast(err.message, true); }
+            } },
+          ] : []),
           '-',
           { label: 'Delete user', icon: ICONS.trash, danger: true, fn: () => deleteUser(u) },
         ]);
@@ -2011,11 +2341,49 @@ function editUserDialog(u) {
   };
 }
 
+// admin: hand out a one-time link (preferred — the admin never learns the
+// password) or set one directly
 function resetPwDialog(u) {
-  promptModal('Reset password', `New password for @${u.username}`, '', async v => {
-    await api(`/api/admin/users/${u.id}`, { method: 'PATCH', body: JSON.stringify({ password: v }) });
-    toast('Password updated');
+  const bd = openModal(`${modalHead('Reset password for @' + u.username)}
+    <div class="modal-body">
+      <div class="tabs">
+        <button class="active" data-tab="link">Reset link</button>
+        <button data-tab="set">Set password</button>
+      </div>
+      <div data-pane="link">
+        <p class="slabel" style="margin-bottom:14px">Create a one-time link and send it to @${esc(u.username)} so they can choose their own password. It works once and expires after 24 hours; creating a new link cancels the previous one.</p>
+        <div id="rp-out"><button class="btn btn-primary btn-block" id="rp-make">${ICONS.link} Create reset link</button></div>
+      </div>
+      <form data-pane="set" class="hidden" id="rp-form">
+        <label>New password<input id="rp-pw" type="password" autocomplete="new-password" minlength="6" required></label>
+        <p class="slabel" style="margin-bottom:14px">@${esc(u.username)} will be signed out on all devices.</p>
+        <button class="btn btn-primary btn-block">Set password</button>
+      </form>
+      <div class="form-error hidden" id="rp-err" style="margin-top:12px"></div>
+    </div>`, { width: 440 });
+  $$('.tabs button', bd).forEach(b => b.onclick = () => {
+    $$('.tabs button', bd).forEach(x => x.classList.toggle('active', x === b));
+    $$('[data-pane]', bd).forEach(p => p.classList.toggle('hidden', p.dataset.pane !== b.dataset.tab));
+    $('#rp-err', bd).classList.add('hidden');
   });
+  $('#rp-make', bd).onclick = async () => {
+    try {
+      const d = await api(`/api/admin/users/${u.id}/reset-link`, { method: 'POST' });
+      const url = `${location.origin}/#/reset/${d.token}`;
+      $('#rp-out', bd).innerHTML = `<div class="key-reveal">${esc(url)}</div>
+        <button class="btn btn-primary btn-block" style="margin-top:12px">${ICONS.copy} Copy link</button>`;
+      $('#rp-out button', bd).onclick = () => copyText(url, 'Reset link copied');
+    } catch (err) { authNote('#rp-err', err.message); }
+  };
+  $('#rp-form', bd).onsubmit = async e => {
+    e.preventDefault();
+    try {
+      await api(`/api/admin/users/${u.id}`, { method: 'PATCH', body: JSON.stringify({ password: $('#rp-pw', bd).value }) });
+      bd.close();
+      toast('Password updated');
+      renderAdminUsers();
+    } catch (err) { authNote('#rp-err', err.message); }
+  };
 }
 
 function deleteUser(u) {
@@ -2028,125 +2396,210 @@ function deleteUser(u) {
 }
 
 /* ---------------- admin: storage ---------------- */
-async function renderAdminStorage() {
+// unmounting a drive that holds stored files needs an explicit yes
+async function unmountDrive(name, done) {
+  const go = force => api('/api/admin/host/drives/unmount', { method: 'POST', body: JSON.stringify({ name, force }) });
+  try {
+    await go(false);
+    toast('Unmounted');
+  } catch (e) {
+    if (e.data && e.data.storage) {
+      confirmModal('Unmount storage drive', e.message + '.', async () => { await go(true); toast('Unmounted'); done(); });
+    } else toast(e.message, true);
+  }
+  done();
+}
+
+async function renderAdminStorage(quiet) {
   const c = $('#content');
-  c.innerHTML = '<div class="empty-state">Loading…</div>';
+  if (!quiet) c.innerHTML = LOADING;
   try {
     const [info, disks, drives] = await Promise.all([
       api('/api/admin/storage'), api('/api/admin/disks'),
       api('/api/admin/host/drives').catch(() => ({ items: [] })),
     ]);
-    const usedPct = info.total ? Math.min(100, (info.total - info.free) / info.total * 100) : 0;
-    const diskCard = d => {
-      const pct = d.total ? Math.min(100, (d.total - d.free) / d.total * 100) : 0;
-      return `<div class="stat-card disk-card" data-path="${esc(d.path)}">
+    if (state.section !== 'admin-storage') return;
+    const locs = info.locations, mv = info.move, moving = mv && mv.status === 'running';
+    const rec = info.recovery, searching = rec && rec.status === 'running';
+    const post = (path, body, method = 'POST') => api(path, { method, body: JSON.stringify(body || {}) });
+    const attempt = async (fn, msg) => {
+      try { await fn(); if (msg) toast(msg); } catch (e) { toast(e.message, true); }
+      renderAdminStorage(true);
+    };
+    const bar = (total, free) => `<div class="progress" style="margin:10px 0 4px"><div style="width:${total ? Math.min(100, (total - free) / total * 100).toFixed(1) : 0}%"></div></div>
+        <div class="slabel">${fmtSize(free)} free of ${fmtSize(total)}</div>`;
+    const locCard = l => `<div class="stat-card disk-card" data-id="${l.id}">
+        <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px">
+          <div style="font-weight:650;font-size:13.5px;word-break:break-all">${esc(l.path)}</div>
+          <button class="icon-btn loc-menu" aria-label="Options for ${esc(l.path)}">${ICONS.dots}</button>
+        </div>
+        <div style="display:flex;gap:6px;flex-wrap:wrap;margin:4px 0">
+          ${l.primary ? '<span class="pill admin">Primary</span>' : ''}
+          ${!l.online ? '<span class="pill revoked">Not connected</span>'
+            : l.read_only ? '<span class="pill pending">Read-only</span>'
+            : l.accepts_new ? '<span class="pill editor">Takes new files</span>' : '<span class="pill user">Existing files only</span>'}
+        </div>
+        <div class="slabel">${l.file_count} file${l.file_count === 1 ? '' : 's'} ${l.used_bytes ? ` · ${fmtSize(l.used_bytes)} stored` : ''}</div>
+        ${l.online ? bar(l.total, l.free) : '<div class="slabel">Its files are safe but unavailable until the drive is back.</div>'}
+      </div>`;
+    const diskCard = d => `<div class="stat-card disk-card" data-path="${esc(d.path)}">
         <div style="display:flex;justify-content:space-between;align-items:center;gap:8px">
           <div style="font-weight:650;font-size:13.5px;word-break:break-all">${esc(d.path)}</div>
           ${d.in_use ? '<span class="pill editor">in use</span>' : ''}
         </div>
-        <div class="slabel">${esc(d.source)} · ${esc(d.fs_type)}${d.read_only ? ' · read-only' : ''}</div>
-        <div class="progress" style="margin:10px 0 4px"><div style="width:${pct.toFixed(1)}%"></div></div>
-        <div class="slabel">${fmtSize(d.free)} free of ${fmtSize(d.total)}</div>
+        <div class="slabel">${esc(d.source)} · ${esc(d.fs_type)}${d.external ? ' · external' : ''}${d.read_only ? ' · read-only' : ''}</div>
+        ${bar(d.total, d.free)}
         <div style="display:flex;gap:8px;margin-top:10px;flex-wrap:wrap">
-          <button class="btn use-disk" ${d.read_only ? 'disabled' : ''}>Use this disk</button>
+          ${info.locked || d.in_use ? '' : `<button class="btn use-disk" ${d.read_only ? 'disabled' : ''}>Use for storage</button>`}
           ${d.path.startsWith('/drives/') ? `<button class="btn drv-umount" data-n="${esc(d.path.split('/').pop())}">Unmount</button>` : ''}
         </div>
       </div>`;
-    };
     const unattached = (drives.items || []).filter(x => !x.mounted);
+    const keep = $('#st-path', c)?.value || '';
     c.innerHTML = `
-      <div class="section-title">Current storage location</div>
-      <div class="stat-card" style="margin-bottom:6px">
-        <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:14px">
-          <div style="min-width:0">
-            <div style="font-weight:650;font-size:15px;word-break:break-all">${esc(info.path)}</div>
-            <div class="slabel">${info.file_count} files · ${fmtSize(info.used_bytes)} stored
-              ${info.locked ? '· <span class="pill admin">pinned by STORAGE_DIR env</span>' : ''}</div>
-          </div>
-          <div style="min-width:220px;flex:1;max-width:360px">
-            <div style="display:flex;justify-content:space-between;font-size:12px;color:var(--muted);margin-bottom:5px">
-              <span>Disk usage</span><span>${fmtSize(info.total - info.free)} / ${fmtSize(info.total)}</span></div>
-            <div class="progress"><div style="width:${usedPct.toFixed(1)}%"></div></div>
-            <div style="font-size:12px;color:var(--muted);margin-top:4px">${fmtSize(info.free)} free</div>
-          </div>
+      <div class="section-title">Storage locations</div>
+      ${info.locked ? `<div class="stat-card" style="color:var(--muted);font-size:13px;margin-bottom:14px">
+        New files always go to the folder set by the <code>STORAGE_DIR</code> environment variable. Unset it to manage drives here.</div>` : ''}
+      ${mv ? `<div class="stat-card" style="margin-bottom:14px">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap">
+          <div><b>${moving ? 'Moving files' : mv.status === 'done' ? 'Move finished' : mv.status === 'cancelled' ? 'Move stopped' : 'Move finished with problems'}</b>
+            <div class="slabel" style="word-break:break-all">${esc(mv.from)} · ${mv.done} of ${mv.total} files · ${fmtSize(mv.done_bytes)} of ${fmtSize(mv.total_bytes)}${mv.failed ? ` · ${mv.failed} failed` : ''}</div>
+            ${mv.error ? `<div class="slabel" style="color:var(--danger)">${esc(mv.error)}</div>` : ''}</div>
+          ${moving ? '<button class="btn" id="mv-stop">Stop</button>' : ''}
         </div>
-      </div>
-      ${info.locked ? `<div class="stat-card" style="color:var(--muted);font-size:13px">
-        Storage path is fixed by the <code>STORAGE_DIR</code> environment variable. Unset it to change the path here.</div>` : ''}
-      ${(() => {
-        const sys = (disks.items || []).filter(d => !d.external);
-        const ext = (disks.items || []).filter(d => d.external);
-        let out = '';
-        if (sys.length) out += `<div class="section-title">System disk</div>
-          <div class="stat-cards">${sys.map(diskCard).join('')}</div>`;
-        if (ext.length || unattached.length) out += `<div class="section-title">External drives</div>
-          ${ext.length ? `<div class="stat-cards">${ext.map(diskCard).join('')}</div>` : ''}
-          ${unattached.length ? `<div class="drive-cards">${unattached.map(x => `<div class="drive-card">
-            <svg viewBox="0 0 24 24" class="dc-icon"><path fill="currentColor" d="M6 2h12l4 6v12a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V8l4-6zm.9 2L4.6 8h14.8l-2.3-4H6.9zM12 11a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7z"/></svg>
-            <div class="dc-meta">
-              <div class="dc-name">${esc(x.name)}${x.model ? ' · ' + esc(x.model) : ''}</div>
-              <div class="slabel">${fmtSize(x.size)} · ${x.external ? 'USB' : 'internal'} · not mounted</div>
-            </div>
-            <div style="display:flex;gap:6px;flex-shrink:0"><button class="btn btn-primary drv-mount" data-n="${esc(x.name)}">Mount</button></div>
-          </div>`).join('')}</div>` : ''}`;
-        return out || '<div class="stat-card" style="color:var(--muted)">No writable mounts detected</div>';
-      })()}
+        ${moving ? `<div class="progress" style="margin-top:10px"><div style="width:${mv.total_bytes ? Math.min(100, mv.done_bytes / mv.total_bytes * 100) : 0}%"></div></div>` : ''}
+      </div>` : ''}
+      <div class="stat-cards">${locs.map(locCard).join('')}</div>
+      ${rec ? `<div class="stat-card" style="margin-top:14px">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap">
+          <div style="min-width:0;flex:1"><b>${searching ? 'Searching all disks for missing files' : rec.status === 'cancelled' ? 'Search stopped' : rec.status === 'error' ? 'Search finished with problems' : 'Search finished'}</b>
+            <div class="slabel" style="word-break:break-all">${rec.recovered} recovered · ${rec.scanned.toLocaleString()} files checked${searching && rec.dir ? ` · ${esc(rec.dir)}` : ''}</div>
+            ${rec.error ? `<div class="slabel" style="color:var(--danger)">${esc(rec.error)}</div>` : ''}</div>
+          ${searching ? '<button class="btn" id="rec-stop">Stop</button>' : ''}
+        </div></div>` : ''}
+      ${info.missing_count ? `<div class="stat-card" style="margin-top:14px">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap">
+          <div><b>${info.missing_count} file${info.missing_count === 1 ? '' : 's'} not found on any known drive</b>
+            <div class="slabel">Mount any drive that may hold them, then recover. Every disk is searched and nothing is deleted.</div></div>
+          <div style="display:flex;gap:8px"><button class="btn" id="st-missing">Show files</button><button class="btn btn-primary" id="st-scan" ${searching ? 'disabled' : ''}>Recover files</button></div>
+        </div></div>` : ''}
       ${info.locked ? '' : `
-      <div class="section-title">Set storage path</div>
+      <div class="section-title">New files</div>
       <div class="stat-card">
-        <label style="margin-bottom:10px">Storage path
-          <input id="st-path" type="text" value="${esc(info.path)}" spellcheck="false"></label>
-        <label style="display:flex;align-items:center;gap:8px;font-weight:400;color:var(--text);margin-bottom:14px">
-          <input id="st-migrate" type="checkbox" checked style="width:auto">
-          Move existing files to the new location</label>
-        <div class="form-error hidden" id="st-err"></div>
-        <div style="display:flex;gap:10px;flex-wrap:wrap">
-          <button class="btn btn-primary" id="st-save">Apply storage path</button>
-          <button class="btn" id="st-reset">Reset to default (${esc(info.default_path)})</button>
+        <label class="scope-opt"><input type="radio" name="st-mode" value="primary" ${info.mode === 'primary' ? 'checked' : ''}>
+          <b>Fill the primary first</b> <span style="color:var(--muted)">— other drives are used when it's full or not connected</span></label>
+        <label class="scope-opt"><input type="radio" name="st-mode" value="spread" ${info.mode === 'spread' ? 'checked' : ''}>
+          <b>Spread across drives</b> <span style="color:var(--muted)">— each file goes to the drive with the most free space</span></label>
+      </div>`}
+      <div class="section-title">Available disks</div>
+      ${(disks.items || []).length ? `<div class="stat-cards">${disks.items.map(diskCard).join('')}</div>` : '<div class="stat-card" style="color:var(--muted)">No disks detected</div>'}
+      ${unattached.length ? `<div class="drive-cards" style="margin-top:14px">${unattached.map(x => `<div class="drive-card">
+        <span class="dc-icon">${x.external ? HXI.usb : HXI.disk}</span>
+        <div class="dc-meta">
+          <div class="dc-name">${esc(x.name)}${x.model ? ' · ' + esc(x.model) : ''}</div>
+          <div class="slabel">${fmtSize(x.size)} · ${x.external ? 'USB' : 'internal'} · not mounted</div>
         </div>
+        <div style="display:flex;gap:6px;flex-shrink:0"><button class="btn btn-primary drv-mount" data-n="${esc(x.name)}">Mount</button></div>
+      </div>`).join('')}</div>` : ''}
+      ${info.locked ? '' : `
+      <div class="section-title">Add a storage location</div>
+      <div class="stat-card">
+        <label style="margin-bottom:10px">Folder path
+          <input id="st-path" type="text" value="${esc(keep)}" placeholder="/mnt/mydisk/clouddrive-storage" spellcheck="false"></label>
+        <p class="slabel" style="margin-bottom:12px">Files already stored elsewhere stay where they are and keep working.</p>
+        <div class="form-error hidden" id="st-err"></div>
+        <button class="btn btn-primary" id="st-add">Add location</button>
       </div>`}`;
-    $$('.drv-mount', c).forEach(b => b.onclick = async () => {
+
+    $$('.loc-menu', c).forEach(b => b.onclick = e => {
+      e.stopPropagation();
+      const l = locs.find(x => x.id === +b.closest('[data-id]').dataset.id), r = b.getBoundingClientRect();
+      const url = `/api/admin/storage/locations/${l.id}`, usable = l.online && !l.read_only;
+      const items = [];
+      if (!info.locked && !l.primary && usable) items.push(
+        { label: 'Make primary', icon: HXI.check, fn: () => attempt(() => post(url, { primary: true }, 'PATCH'), 'New files go here first') },
+        { label: l.accepts_new ? 'Stop storing new files here' : 'Store new files here too', icon: ICONS.server,
+          fn: () => attempt(() => post(url, { accepts_new: !l.accepts_new }, 'PATCH')) });
+      if (l.file_count && l.online && !moving && locs.length > 1) items.push({ label: 'Move files to another drive…', icon: ICONS.move, fn: () => moveDialog(l) });
+      if (!l.primary && !l.file_count) items.push('-', { label: 'Remove location', icon: ICONS.trash, danger: true,
+        fn: () => confirmModal('Remove location', `CloudDrive will stop using ${l.path}. The folder itself stays on the disk.`,
+          async () => { await api(url, { method: 'DELETE' }); toast('Location removed'); renderAdminStorage(true); }) });
+      if (!items.length) items.push({ head: true, label: l.online ? 'Primary location' : 'Drive not connected', sub: l.online ? 'Add another location to move files' : 'Reconnect it to manage its files' });
+      ctxMenu(r.left, r.bottom + 4, items);
+    });
+    const moveDialog = l => {
+      const dests = locs.filter(x => x.id !== l.id && x.online && !x.read_only);
+      if (!dests.length) return toast('No other connected drive to move to', true);
+      const bd = openModal(`${modalHead('Move files')}
+        <div class="modal-body">
+          <p style="color:var(--muted);margin-bottom:14px">Move ${l.file_count} file(s) (${fmtSize(l.used_bytes)}) off ${esc(l.path)}. Files stay available while they move.</p>
+          <label>Destination<select id="mv-to">${dests.map(x => `<option value="${x.id}">${esc(x.path)} — ${fmtSize(x.free)} free</option>`).join('')}</select></label>
+          ${l.primary ? '' : `<label class="scope-opt" style="margin-top:12px"><input type="checkbox" id="mv-rm"> Remove this location afterwards</label>`}
+        </div>
+        <div class="modal-foot"><button class="btn modal-x">Cancel</button><button class="btn btn-primary" id="mv-go">Move files</button></div>`);
+      $('#mv-go', bd).onclick = async () => {
+        await attempt(() => post(`/api/admin/storage/locations/${l.id}/move`, { to: +$('#mv-to', bd).value, remove: !!$('#mv-rm', bd)?.checked }));
+        bd.close();
+      };
+    };
+    const on = (sel, fn) => { const el = $(sel, c); if (el) el.onclick = fn; };
+    on('#mv-stop', () => attempt(() => post('/api/admin/storage/move/cancel')));
+    on('#rec-stop', () => attempt(() => post('/api/admin/storage/recover/cancel')));
+    on('#st-scan', e => { e.target.disabled = true; attempt(() => post('/api/admin/storage/recover')); });
+    on('#st-missing', () => {
+      const bd = openModal(`${modalHead('Files not found')}
+      <div class="modal-body"><p class="slabel" style="margin-bottom:8px">Still have a copy? Upload it to put a file back; its folder, shares and links are kept.</p>
+        ${info.missing.map((m, i) => `<div style="display:flex;justify-content:space-between;align-items:center;gap:12px;padding:6px 0">
+        <span style="word-break:break-word;min-width:0">${esc(m.name)}<br><span class="slabel">${m.owner ? '@' + esc(m.owner) + ' · ' : ''}${m.cdn ? 'CDN · ' : ''}${fmtSize(m.size)}</span></span>
+        <button class="btn rs-up" data-i="${i}">Upload copy</button></div>`).join('')}
+        ${info.missing_count > info.missing.length ? `<p class="slabel">…and ${info.missing_count - info.missing.length} more</p>` : ''}</div>
+      <div class="modal-foot"><button class="btn modal-x">Close</button></div>`);
+      $$('.rs-up', bd).forEach(b => b.onclick = () => {
+        const m = info.missing[+b.dataset.i], inp = document.createElement('input');
+        inp.type = 'file';
+        inp.onchange = async () => {
+          const f = inp.files[0];
+          if (!f) return;
+          if (f.size !== m.size) return toast(`Not the same file: expected ${m.size.toLocaleString()} bytes, got ${f.size.toLocaleString()}`, true);
+          b.disabled = true; b.textContent = 'Uploading…';
+          try {
+            await api(`/api/admin/storage/restore/${m.cdn ? 'cdn' : 'file'}/${m.id}`, { method: 'POST', body: f, headers: { 'Content-Type': 'application/octet-stream' } });
+            b.textContent = 'Restored';
+            renderAdminStorage(true);
+          } catch (e) { toast(e.message, true); b.disabled = false; b.textContent = 'Upload copy'; }
+        };
+        inp.click();
+      });
+    });
+    $$('[name=st-mode]', c).forEach(b => b.onchange = () => attempt(() => post('/api/admin/storage', { mode: b.value }, 'PUT'), 'Saved'));
+    $$('.drv-mount', c).forEach(b => b.onclick = () => {
       b.disabled = true; b.textContent = 'Mounting…';
-      try {
-        const r = await api('/api/admin/host/drives/mount', { method: 'POST', body: JSON.stringify({ name: b.dataset.n }) });
-        toast(`Mounted at ${r.mount_path}`);
-      } catch (e) { toast(e.message, true); }
-      renderAdminStorage();
+      attempt(async () => { const r = await post('/api/admin/host/drives/mount', { name: b.dataset.n }); toast(`Mounted at ${r.mount_path}`); });
     });
-    $$('.drv-umount', c).forEach(b => b.onclick = async () => {
-      b.disabled = true; b.textContent = '…';
-      try {
-        await api('/api/admin/host/drives/unmount', { method: 'POST', body: JSON.stringify({ name: b.dataset.n }) });
-        toast('Unmounted');
-      } catch (e) { toast(e.message, true); }
-      renderAdminStorage();
-    });
+    $$('.drv-umount', c).forEach(b => b.onclick = () => { b.disabled = true; unmountDrive(b.dataset.n, () => renderAdminStorage(true)); });
     $$('.use-disk', c).forEach(b => b.onclick = () => {
-      const inp = $('#st-path', c);
-      if (!inp) return;
-      const p = b.closest('.disk-card').dataset.path;
+      const inp = $('#st-path', c), p = b.closest('.disk-card').dataset.path;
       inp.value = (p === '/' ? '' : p.replace(/\/$/, '')) + '/clouddrive-storage';
       inp.focus();
     });
-    const save = async path => {
-      const errEl = $('#st-err', c);
+    on('#st-add', async () => {
+      const path = $('#st-path', c).value.trim(), errEl = $('#st-err', c);
+      if (!path) return;
       errEl.classList.add('hidden');
       try {
-        const d = await api('/api/admin/storage', {
-          method: 'PUT',
-          body: JSON.stringify({ path, migrate: $('#st-migrate', c)?.checked ?? true }),
-        });
-        toast(`Storage path updated — ${d.moved} file(s) moved${d.failed ? `, ${d.failed} failed` : ''}`);
-        renderAdminStorage();
-      } catch (err) {
-        errEl.textContent = err.message;
-        errEl.classList.remove('hidden');
-      }
-    };
-    const sv = $('#st-save', c);
-    if (sv) sv.onclick = () => { const p = $('#st-path', c).value.trim(); if (p) save(p); };
-    const rs = $('#st-reset', c);
-    if (rs) rs.onclick = () => save(info.default_path);
+        await post('/api/admin/storage/locations', { path });
+        $('#st-path', c).value = '';
+        toast('Storage location added');
+        renderAdminStorage(true);
+      } catch (err) { errEl.textContent = err.message; errEl.classList.remove('hidden'); }
+    });
+    clearTimeout(renderAdminStorage.t);
+    if (moving || searching) renderAdminStorage.t = setTimeout(function tick() {
+      if (state.section !== 'admin-storage') return;
+      // don't repaint under an open dialog, menu or the path field
+      if ($('.modal-backdrop') || $('.ctx-menu') || document.activeElement?.id === 'st-path') renderAdminStorage.t = setTimeout(tick, 1500);
+      else renderAdminStorage(true);
+    }, 1500);
   } catch (err) {
     c.innerHTML = `<div class="empty-state"><h3>${esc(err.message)}</h3></div>`;
   }
@@ -2160,17 +2613,44 @@ const TG_STATUS = {
   done: ['Done', 'editor'], error: ['Failed', 'admin'], cancelled: ['Cancelled', 'viewer'],
 };
 
-async function renderTelegram() {
+// three pages sharing one header: Downloads (active queue), History, Settings
+const TG_PAGES = [['downloads', 'Downloads'], ['history', 'History'], ['settings', 'Settings']];
+let tgPage = 'downloads';
+function renderTelegram() {
+  clearInterval(tgTimer); tgTimer = null;
   const c = $('#content');
-  c.innerHTML = '<div class="empty-state">Loading…</div>';
+  c.innerHTML = `<nav class="subnav" aria-label="Telegram">${TG_PAGES.map(([id, label]) =>
+    `<a href="${routeOf({ s: 'admin-telegram', t: id })}" data-t="${id}" class="${id === tgPage ? 'active' : ''}"${id === tgPage ? ' aria-current="page"' : ''}>${label}<span class="count" hidden></span></a>`).join('')}</nav>
+    <div id="tg-body">${LOADING}</div>`;
+  $$('.subnav a', c).forEach(a => a.onclick = e => {
+    if (e.ctrlKey || e.metaKey || e.shiftKey) return;
+    e.preventDefault();
+    tgOpen(a.dataset.t);
+  });
+  if (tgPage === 'settings') renderTgSettings($('#tg-body', c));
+  else renderTgList($('#tg-body', c), tgPage === 'history');
+}
+function tgOpen(page) {
+  tgPage = page;
+  pushNav();
+  renderTelegram();
+}
+function tgCounts(stats) {
+  const set = (t, n) => { const el = $(`.subnav [data-t="${t}"] .count`); if (el) { el.textContent = n; el.hidden = !n; } };
+  set('downloads', (stats.pending || 0) + (stats.downloading || 0));
+  set('history', (stats.done || 0) + (stats.error || 0) + (stats.cancelled || 0));
+}
+
+async function renderTgSettings(c) {
   let d;
   try { d = await api('/api/admin/telegram'); }
   catch (err) { c.innerHTML = `<div class="empty-state"><h3>${esc(err.message)}</h3></div>`; return; }
-  const cfg = d.config, stats = d.stats || {}, poller = d.poller || {};
+  const cfg = d.config, poller = d.poller || {};
   const configured = cfg.token_set && !!cfg.chat_id;
+  if (!c.isConnected) return;
+  tgCounts(d.stats || {});
   c.innerHTML = `
-    <div class="section-title">Telegram bot</div>
-    <div class="stat-card" style="margin-bottom:6px">
+    <div class="stat-card" style="margin-bottom:14px">
       <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px">
         <div style="min-width:0">
           <div style="font-weight:650;font-size:15px">
@@ -2182,8 +2662,8 @@ async function renderTelegram() {
             ? `chat ${esc(String(cfg.chat_id))} · downloads to ${esc(cfg.dest_label || cfg.download_path)}`
             : 'Set a bot token and chat ID to start listening'}${poller.last_error ? ` · ${esc(poller.last_error)}` : ''}</div>
         </div>
-        <label style="display:flex;align-items:center;gap:8px;font-size:13.5px;cursor:pointer;margin:0">
-          <input type="checkbox" id="tg-enabled" ${cfg.enabled ? 'checked' : ''} style="width:auto"> Enabled
+        <label style="display:flex;align-items:center;gap:10px;cursor:pointer;margin:0">
+          Enabled <input type="checkbox" class="switch" id="tg-enabled" ${cfg.enabled ? 'checked' : ''}>
         </label>
       </div>
     </div>
@@ -2218,11 +2698,7 @@ async function renderTelegram() {
         api.telegram.org caps downloads at 20&nbsp;MB — for larger files (up to Telegram's
         2&nbsp;GB limit) point the API server at a local <code>telegram-bot-api</code> instance,
         e.g. <code>http://localhost:8081</code>. Switching servers logs the bot out of the old one.</p>
-    </div>
-    <div class="sec-head" style="margin-top:18px">
-      <div>Message queue · ${stats.pending || 0} pending · ${stats.downloading || 0} downloading · ${stats.done || 0} done · ${stats.error || 0} failed</div>
-    </div>
-    <div id="tg-queue"></div>`;
+    </div>`;
 
   // populate the destination dropdown (My Drive / spaces / external drives)
   const sel = $('#tg-dest', c);
@@ -2308,17 +2784,35 @@ async function renderTelegram() {
     }
     btn.disabled = false;
   };
+}
 
+// active queue (next up first) or finished items (newest first)
+async function renderTgList(c, history) {
+  let limit = 50, last = '';
   const paint = async () => {
     let q;
-    try { q = await api('/api/admin/telegram/queue'); } catch { return; }
-    if (state.section !== 'admin-telegram') return;
-    const el = $('#tg-queue', c);
-    if (!el) return;
+    try { q = await api(`/api/admin/telegram/queue?view=${history ? 'history' : 'active'}&limit=${limit}`); }
+    catch (err) {
+      if (c.isConnected && !last) c.innerHTML = `<div class="empty-state"><h3>${esc(err.message)}</h3></div>`;
+      return;
+    }
+    if (!c.isConnected) return;
+    tgCounts(q.stats || {});
+    // repaint only on change, so polling doesn't steal focus or hover
+    const sig = JSON.stringify([q.items, q.more, q.configured, q.enabled]);
+    if (sig === last) return;
+    last = sig;
+    const el = c;
     const items = q.items || [];
     if (!items.length) {
-      el.innerHTML = `<div class="empty-state">${ICONS.download}
-        <h3>Queue is empty</h3><p>Files sent to the bot chat will appear here</p></div>`;
+      const [title, text] = history ? ['No history yet', 'Finished, failed and cancelled downloads will appear here']
+        : !q.configured ? ['Telegram bot isn\'t set up', 'Add a bot token and chat ID to start downloading files from Telegram']
+        : !q.enabled ? ['The bot is turned off', 'Enable it in Settings to download new files']
+        : ['Nothing downloading', 'Files sent to the bot chat will appear here'];
+      const cta = !history && (!q.configured || !q.enabled);
+      el.innerHTML = `<div class="empty-state">${ICONS[history ? 'copy' : 'send']}<h3>${title}</h3><p>${text}</p>
+        ${cta ? '<button class="btn btn-primary" id="tg-cta">Open settings</button>' : ''}</div>`;
+      if (cta) $('#tg-cta', el).onclick = () => tgOpen('settings');
       return;
     }
     el.innerHTML = `<div class="dl-page">${items.map(x => {
@@ -2335,10 +2829,10 @@ async function renderTelegram() {
       if (x.status === 'error' || x.status === 'cancelled')
         acts.push(`<button class="icon-btn tg-retry" title="Retry">${ICONS.retry}</button>`);
       if (x.status !== 'downloading')
-        acts.push(`<button class="icon-btn tg-del" title="Remove from queue">${ICONS.trash}</button>`);
+        acts.push(`<button class="icon-btn tg-del" title="${history ? 'Remove from history' : 'Remove from queue'}">${ICONS.trash}</button>`);
       const status = x.status === 'downloading' && pct != null ? `Downloading ${pct}%` : st[0];
       const sub = x.status === 'error' ? esc(x.error || 'failed')
-        : (x.status === 'done' ? esc(x.local_path) + ' · ' : '') + esc(sizeStr) + ' · ' + fmtDate(x.created_at);
+        : (x.status === 'done' ? esc(x.local_path) + ' · ' : '') + esc(sizeStr) + ' · ' + fmtDate(history ? x.updated_at : x.created_at);
       return `<div class="dl-row" data-id="${x.id}">
         <div class="dl-meta">
           <div class="dl-name">${esc(x.file_name || x.kind)}</div>
@@ -2349,7 +2843,9 @@ async function renderTelegram() {
         <span class="pill ${st[1]}">${esc(status)}</span>
         <span class="dl-acts">${acts.join('')}</span>
       </div>`;
-    }).join('')}</div>`;
+    }).join('')}</div>
+      ${q.more ? '<button class="btn" id="tg-more" style="margin:16px auto 0;display:flex">Load more</button>' : ''}`;
+    if (q.more) $('#tg-more', el).onclick = () => { limit += 50; paint(); };
     $$('.dl-row', el).forEach(row => {
       const x = items.find(i => i.id === +row.dataset.id);
       const act = fn => async () => { try { await fn(); paint(); } catch (err) { toast(err.message, true); } };
@@ -2361,7 +2857,7 @@ async function renderTelegram() {
     });
   };
   await paint();
-  tgTimer = setInterval(paint, 2000);
+  if (c.isConnected) tgTimer = setInterval(paint, history ? 5000 : 2000);
 }
 
 /* ---------------- host file explorer (admin) ---------------- */
@@ -2383,6 +2879,14 @@ const HXI = {
   grid: `<svg viewBox="0 0 24 24"><path fill="currentColor" d="M4 11h5V5H4v6zm0 7h5v-6H4v6zm6 0h5v-6h-5v6zm6 0h5v-6h-5v6zm-6-7h5V5h-5v6zm6-6v6h5V5h-5z"/></svg>`,
   search: `<svg viewBox="0 0 24 24"><path fill="currentColor" d="M15.5 14h-.79l-.28-.27A6.47 6.47 0 0 0 16 9.5 6.5 6.5 0 1 0 9.5 16c1.61 0 3.09-.59 4.23-1.57l.27.28v.79l5 4.99L20.49 19l-4.99-5zm-6 0C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5 14 7.01 14 9.5 11.99 14 9.5 14z"/></svg>`,
   zip: `<svg viewBox="0 0 24 24"><path fill="currentColor" d="M20 6h-8l-2-2H4a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2zm-4 10h-2v-2h2v2zm0-4h-2v-2h2v2zm-2-2h-2V8h2v2z"/></svg>`,
+  home: line('<path d="m3 10.5 9-7.5 9 7.5V20a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 20Z"/><path d="M9.5 21.5V14h5v7.5"/>'),
+  pin: line('<path d="M12 17v5M8 3h8l-1 7 3 3v2H6v-2l3-3Z"/>'),
+  clock: line('<circle cx="12" cy="12" r="9.5"/><path d="M12 6.5V12l3.5 2"/>'),
+  sort: line('<path d="M7 4v16m0 0-3.5-3.5M7 20l3.5-3.5M14 6h7M14 12h5M14 18h3"/>'),
+  group: line('<path d="M4 5h16M8 10h12M8 14h12M4 19h16"/>'),
+  sizes: line('<path d="M5 21v-6M12 21V3M19 21V10"/>'),
+  panel: line('<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M15 4v16"/>'),
+  check: line('<path d="m5 12.5 4.5 4.5L19 7.5"/>'),
   path: `<svg viewBox="0 0 24 24"><path fill="currentColor" d="M3.9 12a3.1 3.1 0 0 1 3.1-3.1h4V7H7a5 5 0 0 0 0 10h4v-1.9H7A3.1 3.1 0 0 1 3.9 12zM8 13h8v-2H8v2zm9-6h-4v1.9h4a3.1 3.1 0 0 1 0 6.2h-4V17h4a5 5 0 0 0 0-10z"/></svg>`,
 };
 const hx = {
@@ -2396,7 +2900,71 @@ const hx = {
   sort: (() => { try { return JSON.parse(localStorage.getItem('cd_hsort')) || { k: 'name', d: 1 }; } catch { return { k: 'name', d: 1 }; } })(),
   hidden: localStorage.getItem('cd_hhidden') === '1',
   filter: '', search: null, selectAfter: null,
+  kind: '',              // type filter chip ('' = everything)
+  group: localStorage.getItem('cd_hgroup') || '',
+  pane: localStorage.getItem('cd_hpane') !== '0',
+  usage: null,           // {loading} | {items: {name: {size,files,folders,partial}}}
+  info: {}, hash: {},    // details fetched for the pane, by path; dropped on refresh
+  pins: hxStored('cd_hpins'), recent: hxStored('cd_hrecent'),
 };
+function hxStored(k) {
+  try { const v = JSON.parse(localStorage.getItem(k)); return Array.isArray(v) ? v.filter(p => typeof p === 'string') : []; }
+  catch { return []; }
+}
+const HX_KINDS = [['folder', 'Folders'], ['image', 'Images'], ['video', 'Videos'], ['audio', 'Audio'],
+  ['doc', 'Documents'], ['text', 'Text & code'], ['archive', 'Archives'], ['other', 'Other']];
+function hxKind(x) {
+  if (x.dir) return 'folder';
+  if (/\.(zip|tar|t?gz|tgz|bz2|xz|zst|7z|rar|deb|rpm|iso|jar)$/i.test(x.name)) return 'archive';
+  const k = cdFileKind({ name: x.name, mime_type: x.mime_type || '' });
+  if (k === 'image' || k === 'video' || k === 'audio' || k === 'text') return k;
+  return k ? 'doc' : 'other';
+}
+const hxDU = x => (x.dir && !hx.search && hx.usage?.items?.[x.name]) || null;
+const hxBytes = x => x.dir ? hxDU(x)?.size || 0 : x.size || 0;
+const hxCount = n => `${n.toLocaleString()} item${n === 1 ? '' : 's'}`;
+function hxSizeText(x) {
+  if (!x.dir) return hxSize(x.size);
+  const u = hxDU(x);
+  return u ? (u.partial ? '≥ ' : '') + hxSize(u.size) : x.items != null ? hxCount(x.items) : '—';
+}
+function hxGroupOf(x) {
+  if (hx.group === 'type') { const i = HX_KINDS.findIndex(k => k[0] === hxKind(x)); return [i, HX_KINDS[i][1]]; }
+  if (hx.group === 'modified') {
+    const d = new Date(), t = x.modified * 1000;
+    const day = new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime(), D = 864e5;
+    return t >= day ? [0, 'Today'] : t >= day - D ? [1, 'Yesterday'] : t >= day - 7 * D ? [2, 'Last 7 days']
+      : t >= day - 30 * D ? [3, 'Last 30 days'] : new Date(t).getFullYear() === d.getFullYear() ? [4, 'Earlier this year'] : [5, 'Older'];
+  }
+  if (hx.group === 'size') {
+    if (x.dir && !hxDU(x)) return [0, 'Folders'];
+    const n = hxBytes(x);
+    return n >= 1 << 30 ? [1, 'Over 1 GB'] : n >= 100 << 20 ? [2, '100 MB – 1 GB'] : n >= 1 << 20 ? [3, '1 – 100 MB'] : n ? [4, 'Under 1 MB'] : [5, 'Empty'];
+  }
+  return [0, ''];
+}
+function hxTogglePin(p) {
+  hx.pins = hx.pins.includes(p) ? hx.pins.filter(x => x !== p) : [...hx.pins, p];
+  localStorage.setItem('cd_hpins', JSON.stringify(hx.pins));
+  toast(hx.pins.includes(p) ? 'Pinned to Quick access' : 'Unpinned');
+  hxPaintSide(); hxPaintPane();
+}
+async function hxSizes() {
+  if (hx.path === null || hx.search || hx.usage?.loading) return;
+  const u = hx.usage = { loading: true };
+  hxPaintActions();
+  try {
+    const d = await api('/api/admin/host/usage?path=' + encodeURIComponent(hx.path));
+    if (hx.usage !== u) return;
+    hx.usage = { items: d.items || {} };
+    if (Object.values(hx.usage.items).some(x => x.partial)) toast('Some folders were too large or not readable — their sizes are minimums (≥)');
+  } catch (e) {
+    if (hx.usage !== u) return;
+    hx.usage = null;
+    toast(e.message, true);
+  }
+  if (state.section === 'admin-host') { hxPaintBody(); hxSelPaint(); }
+}
 const hxJoin = (dir, n) => (dir === '/' ? '' : dir) + '/' + n;
 const hxParent = p => p.replace(/\/[^/]+$/, '') || '/';
 const hxBase = p => p.split('/').pop() || '/';
@@ -2414,7 +2982,8 @@ function hxType(x) {
 function hxGo(p, push = true) {
   if (push && hx.path !== p) { hx.back.push(hx.path); hx.fwd = []; }
   hx.path = p;
-  hx.sel.clear(); hx.anchor = -1; hx.search = null; hx.filter = '';
+  hx.sel.clear(); hx.anchor = -1; hx.search = null; hx.filter = ''; hx.kind = '';
+  pushNav();
   renderHost();
 }
 function hxBack() {
@@ -2441,6 +3010,7 @@ function hxRefresh(places) {
 async function renderHost(keep) {
   const c = $('#content');
   const q = hx.search?.q || hx.filter;
+  hx.usage = null; hx.info = {}; hx.hash = {};
   c.innerHTML = `<div class="hx">
     <aside class="hx-side" id="hx-side"></aside>
     <section class="hx-main">
@@ -2456,29 +3026,39 @@ async function renderHost(keep) {
           placeholder="Filter · Enter searches subfolders" value="${esc(q)}"></div>
       </div>
       <div class="hx-actions" id="hx-actions"></div>
-      <div class="hx-body" id="hx-body"><div class="empty-state">Loading…</div></div>
+      <div class="hx-viewbar" id="hx-viewbar"></div>
+      <div class="hx-body" id="hx-body">${LOADING}</div>
       <div class="hx-status" id="hx-status"></div>
     </section>
+    <aside class="hx-pane" id="hx-pane" aria-label="Details"></aside>
   </div>
   <input type="file" id="hx-file" multiple hidden>`;
   hxBindShell();
   const placesP = hx.places ? null : api('/api/admin/host/places')
     .then(d => { hx.places = d; }).catch(() => { hx.places = { disks: [], drives: [] }; });
+  const want = hx.path;
+  const stale = () => state.section !== 'admin-host' || hx.path !== want;
   if (hx.path !== null && !hx.search) {
     try {
-      const d = await api('/api/admin/host?path=' + encodeURIComponent(hx.path));
+      const d = await api('/api/admin/host?path=' + encodeURIComponent(want));
+      if (stale()) return;
       hx.path = d.path;
       hx.meta = d;
       hx.items = (d.items || []).map(x => ({ ...x, p: hxJoin(d.path, x.name) }));
     } catch (e) {
-      if (e.status === 401) return;
+      if (e.status === 401 || stale()) return;
       toast(e.message, true);
       hx.path = null;
     }
+    syncNav();
   }
   if (hx.path === null) { hx.items = []; hx.meta = {}; }
+  else if (hx.path !== '/') {
+    hx.recent = [hx.path, ...hx.recent.filter(p => p !== hx.path)].slice(0, 8);
+    localStorage.setItem('cd_hrecent', JSON.stringify(hx.recent));
+  }
   if (placesP) await placesP;
-  if (state.section !== 'admin-host') return;
+  if (!c.isConnected || !$('#hx-side', c)) return;
   if (keep) {
     const have = new Set(hx.items.map(x => x.p));
     [...hx.sel].forEach(p => { if (!have.has(p)) hx.sel.delete(p); });
@@ -2497,6 +3077,7 @@ function hxPaint() {
   hxPaintBody();
   hxPaintActions();
   hxPaintStatus();
+  hxPaintPane();
   $('#hx-back').disabled = !hx.back.length;
   $('#hx-fwd').disabled = !hx.fwd.length;
   $('#hx-up').disabled = hx.path === null;
@@ -2511,7 +3092,7 @@ function hxBindShell() {
   qi.oninput = () => {
     hx.filter = qi.value.trim();
     if (hx.search && !hx.filter) hx.search = null;
-    if (!hx.search) { hxPaintPath(); hxPaintBody(); hxPaintStatus(); hxPaintActions(); }
+    if (!hx.search) { hxPaintPath(); hxPaintBody(); hxPaintStatus(); hxPaintActions(); hxPaintPane(); }
   };
   qi.onkeydown = e => {
     if (e.key === 'Escape') { qi.value = ''; qi.oninput(); qi.blur(); }
@@ -2536,7 +3117,11 @@ function hxPaintSide() {
   const el = $('#hx-side');
   const P = hx.places || { disks: [], drives: [] };
   // highlight the place with the longest matching prefix
-  const cands = [...P.disks.map(d => d.path), ...P.drives.filter(d => d.mount_path).map(d => d.mount_path)];
+  const quick = P.quick || [], homes = quick.filter(q => q.kind === 'home');
+  // several accounts: list the homes only, not everyone's Documents, Music, …
+  const mine = quick.filter(q => q.kind !== 'system' && (homes.length < 2 || q.kind === 'home') && !hx.pins.includes(q.path));
+  const sys = quick.filter(q => q.kind === 'system' && !hx.pins.includes(q.path));
+  const cands = [...hx.pins, ...mine.map(q => q.path), ...sys.map(q => q.path), ...P.disks.map(d => d.path), ...P.drives.filter(d => d.mount_path).map(d => d.mount_path)];
   let active = null;
   if (hx.path !== null) for (const p of cands) {
     if ((hx.path === p || hx.path.startsWith(p === '/' ? '/' : p + '/')) && (!active || p.length > active.length)) active = p;
@@ -2551,16 +3136,24 @@ function hxPaintSide() {
   };
   const mounted = P.drives.filter(d => d.mount_path);
   el.innerHTML = item(null, 'This PC', HXI.pc) +
+    (hx.pins.length + mine.length ? `<div class="hx-pl-head">Quick access</div>` +
+      hx.pins.map(p => item(p, hxBase(p), HXI.pin)).join('') + mine.map(q => item(q.path, q.label, hxQuickIcon(q))).join('') : '') +
     `<div class="hx-pl-head">Disks</div>` +
     P.disks.map(d => item(d.path, d.system ? 'System (/)' : d.label, d.external ? HXI.usb : HXI.disk, d)).join('') +
     (mounted.length ? `<div class="hx-pl-head">Mounted drives</div>` +
-      mounted.map(d => item(d.mount_path, d.name + (d.model ? ' · ' + d.model : ''), d.external ? HXI.usb : HXI.disk)).join('') : '');
+      mounted.map(d => item(d.mount_path, d.name + (d.model ? ' · ' + d.model : ''), d.external ? HXI.usb : HXI.disk)).join('') : '') +
+    (sys.length ? `<div class="hx-pl-head">System folders</div>` + sys.map(q => item(q.path, q.label, hxQuickIcon(q))).join('') : '');
   $$('.hx-place', el).forEach(pl => {
     const p = pl.dataset.p || null;
     pl.onclick = () => hxGo(p);
     if (p) hxDropTarget(pl, () => p);
+    if (hx.pins.includes(p)) pl.oncontextmenu = e => {
+      e.preventDefault();
+      ctxMenu(e.clientX, e.clientY, [{ label: 'Open', icon: ICONS.folder, fn: () => hxGo(p) }, { label: 'Unpin', icon: HXI.pin, fn: () => hxTogglePin(p) }]);
+    };
   });
 }
+const hxQuickIcon = q => ({ home: HXI.home, desktop: ICONS.monitor, downloads: ICONS.download, pictures: ICONS.photo })[q.kind] || ICONS.drive;
 
 function hxPaintPath() {
   const el = $('#hx-path');
@@ -2577,6 +3170,7 @@ function hxPaintPath() {
     if (hx.search) html += `<span class="sep">›</span><span class="crumb current">Search “${esc(hx.search.q)}”</span>`;
   }
   el.innerHTML = `<div class="breadcrumbs">${html}</div>`;
+  $('.breadcrumbs', el).scrollLeft = 1e6; // keep the current folder in view
   $$('.crumb[data-p]', el).forEach(cr => {
     const p = cr.dataset.p || null;
     cr.onclick = e => { e.stopPropagation(); hxGo(p); };
@@ -2603,10 +3197,13 @@ function hxSorted(items) {
   return items
     .filter(x => (hx.hidden || !x.name.startsWith('.')) && (!f || x.name.toLowerCase().includes(f)))
     .sort((a, b) => {
+      const g = hx.group ? hxGroupOf(a)[0] - hxGroupOf(b)[0] : 0;
+      if (g) return g;
       if (a.dir !== b.dir) return a.dir ? -1 : 1;
       let r = 0;
-      if (k === 'size') r = (a.size || 0) - (b.size || 0);
+      if (k === 'size') r = hxBytes(a) - hxBytes(b) || (a.items || 0) - (b.items || 0);
       else if (k === 'modified') r = a.modified - b.modified;
+      else if (k === 'owner') r = (a.owner || '').localeCompare(b.owner || '');
       else if (k === 'type') r = ext(a.name).localeCompare(ext(b.name));
       return (r || a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' })) * d;
     });
@@ -2615,9 +3212,12 @@ function hxSorted(items) {
 function hxPaintBody() {
   const body = $('#hx-body');
   if (!body) return;
-  if (hx.path === null) { hx.view = []; hxPaintPC(body); return; }
+  if (hx.path === null) { hx.view = []; hxPaintViewbar([]); hxPaintPC(body); return; }
   if (hx.search?.loading) { body.innerHTML = '<div class="empty-state">Searching…</div>'; return; }
-  hx.view = hxSorted(hx.search ? hx.search.items : hx.items);
+  const shown = hxSorted(hx.search ? hx.search.items : hx.items);
+  if (hx.kind && !shown.some(x => hxKind(x) === hx.kind)) hx.kind = '';
+  hx.view = hx.kind ? shown.filter(x => hxKind(x) === hx.kind) : shown;
+  hxPaintViewbar(shown);
   const cut = new Set(hx.clip?.mode === 'cut' ? hx.clip.paths : []);
   if (!hx.view.length) {
     body.innerHTML = `<div class="empty-state" style="padding:60px 20px"><h3>${hx.search ? 'No matches' : hx.filter ? 'Nothing matches the filter' : 'This folder is empty'}</h3>
@@ -2626,15 +3226,28 @@ function hxPaintBody() {
   }
   const date = x => new Date(x.modified * 1000).toLocaleString(undefined, { year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
   const fobj = x => ({ name: x.name, is_folder: x.dir, mime_type: x.mime_type || '' });
-  const mountPill = x => x.mount ? ' <span class="pill viewer">mount</span>' : '';
+  const mountPill = x => (x.mount ? ' <span class="pill viewer">mount</span>' : '')
+    + (x.broken ? ` <span class="pill admin" title="Points to ${esc(x.link)}">broken link</span>` : x.link ? ` <span class="pill viewer" title="Points to ${esc(x.link)}">link</span>` : '');
+  const most = Math.max(1, ...hx.view.map(hxBytes));
+  const bar = x => hx.usage?.items && hxBytes(x) ? `<i class="hx-szbar"><b style="width:${Math.max(2, hxBytes(x) / most * 100)}%"></b></i>` : '';
+  const counts = {};
+  if (hx.group) hx.view.forEach(x => { const g = hxGroupOf(x)[1]; counts[g] = (counts[g] || 0) + 1; });
+  let last = null;
+  const ghead = x => {
+    if (!hx.group) return '';
+    const g = hxGroupOf(x)[1];
+    if (g === last) return '';
+    last = g;
+    return `<div class="hx-group">${esc(g)}<span class="count">${counts[g]}</span></div>`;
+  };
   if (hx.mode === 'grid') {
     body.innerHTML = `<div class="file-grid hx-grid">${hx.view.map((x, i) => {
       const img = !x.dir && /^image\//.test(x.mime_type || '') && x.size < 25 << 20;
-      return `<div class="file-card hx-card${hx.sel.has(x.p) ? ' selected' : ''}${cut.has(x.p) ? ' hx-cut' : ''}" data-i="${i}" draggable="true" title="${esc(x.name)}">
+      return ghead(x) + `<div class="file-card hx-card${hx.sel.has(x.p) ? ' selected' : ''}${cut.has(x.p) ? ' hx-cut' : ''}" data-i="${i}" draggable="true" title="${esc(x.name)}">
         <span class="hx-ck"><input type="checkbox" tabindex="-1"${hx.sel.has(x.p) ? ' checked' : ''}></span>
         <div class="file-thumb">${img ? `<img loading="lazy" alt="" src="${esc(hostEntryUrls(x.p).raw)}">` : fileIcon(fobj(x))}</div>
         <div class="file-name">${esc(x.name)}</div>
-        <div class="file-meta">${x.dir ? (x.mount ? 'Mount point' : 'Folder') : fmtSize(x.size)}</div>
+        <div class="file-meta">${x.broken ? 'Broken link' : x.dir && x.mount ? 'Mount point' : esc(hxSizeText(x))}</div>
       </div>`;
     }).join('')}</div>`;
     $$('.file-thumb img', body).forEach(im => im.onerror = () => {
@@ -2643,7 +3256,7 @@ function hxPaintBody() {
     });
   } else {
     const k = hx.sort.k, arrow = key => key === k ? (hx.sort.d > 0 ? ' ▲' : ' ▼') : '';
-    body.innerHTML = `<div class="file-table hx-table">
+    body.innerHTML = `<div class="file-table hx-table${hx.search ? ' srch' : ''}">
       <div class="file-row head hx-row hx-head">
         <span class="hx-ck"><input type="checkbox" id="hx-all" tabindex="-1"${hx.view.length && hx.view.every(x => hx.sel.has(x.p)) ? ' checked' : ''}></span>
         <span></span>
@@ -2651,15 +3264,20 @@ function hxPaintBody() {
         <span class="hx-sort" data-k="size">Size${arrow('size')}</span>
         ${hx.search ? '<span>Location</span>' : `<span class="hx-sort hx-type" data-k="type">Type${arrow('type')}</span>`}
         <span class="hx-sort hx-mod" data-k="modified">Modified${arrow('modified')}</span>
+        <span class="hx-sort hx-own" data-k="owner">Owner${arrow('owner')}</span>
+        <span class="hx-perm">Permissions</span>
         <span></span>
       </div>
-      ${hx.view.map((x, i) => `<div class="file-row hx-row${hx.sel.has(x.p) ? ' selected' : ''}${cut.has(x.p) ? ' hx-cut' : ''}" data-i="${i}" draggable="true">
+      ${hx.view.map((x, i) => `${ghead(x)}<div class="file-row hx-row${hx.sel.has(x.p) ? ' selected' : ''}${cut.has(x.p) ? ' hx-cut' : ''}" data-i="${i}" draggable="true">
         <span class="hx-ck"><input type="checkbox" tabindex="-1"${hx.sel.has(x.p) ? ' checked' : ''}></span>
         <span class="ficon">${fileIcon(fobj(x))}</span>
         <span class="fname" title="${esc(x.name)}"><span class="hx-nm">${esc(x.name)}</span>${mountPill(x)}</span>
-        <span class="fcell">${x.dir ? '—' : hxSize(x.size)}</span>
+        <span class="fsub">${hx.search ? esc(hxParent(x.p)) : `${esc(hxSizeText(x))} · ${date(x)}`}</span>
+        <span class="fcell hx-sz${x.dir && !hxDU(x) ? ' dim' : ''}">${esc(hxSizeText(x))}${bar(x)}</span>
         ${hx.search ? `<span class="fcell hx-type" title="${esc(hxParent(x.p))}">${esc(hxParent(x.p))}</span>` : `<span class="fcell hx-type">${esc(hxType(x))}</span>`}
         <span class="fcell hx-mod">${date(x)}</span>
+        <span class="fcell hx-own" title="${esc(`${x.owner || '?'}:${x.group || '?'}`)}">${esc(x.owner || '—')}</span>
+        <span class="fcell hx-perm">${esc((x.mode || '').slice(-9) || '—')}</span>
         <button class="icon-btn hx-dots" title="More actions">${ICONS.dots}</button>
       </div>`).join('')}
     </div>`;
@@ -2712,7 +3330,8 @@ function hxPaintPC(body) {
       <div class="hx-disk-m">
         <div class="hx-disk-n">${esc(d.system ? 'System disk' : d.label)} <span class="slabel">${esc(d.path)}</span></div>
         <div class="progress${pct > 90 ? ' hx-full' : ''}"><div style="width:${pct}%"></div></div>
-        <div class="slabel">${fmtSize(d.free)} free of ${fmtSize(d.total)}${d.fs_type ? ' · ' + esc(d.fs_type) : ''}${d.read_only ? ' · read-only' : ''}${d.external ? ' · external' : ''}</div>
+        <div class="hx-disk-u"><b>${fmtSize(d.free)}</b> free of ${fmtSize(d.total)}<span>${pct}% used</span></div>
+        <div class="slabel">${[esc(d.source || ''), d.inodes ? `${Math.round((d.inodes - d.inodes_free) / d.inodes * 100)}% of file slots used` : '', esc(d.fs_type || ''), d.read_only ? 'read-only' : '', d.external ? 'external' : ''].filter(Boolean).join(' · ')}</div>
       </div>
     </div>`;
   };
@@ -2734,7 +3353,19 @@ function hxPaintPC(body) {
   // host mount paths are host-absolute; the explorer sees them as-is under HOST_ROOT
   function virtualOf(p) { return p || null; }
   const parts = P.drives.filter(x => x.part || !P.drives.some(y => y.part && y.disk === x.name));
+  const y = P.system || {}, memUsed = y.mem_total - y.mem_available;
+  const up = y.uptime ? [[Math.floor(y.uptime / 86400), 'd'], [Math.floor(y.uptime / 3600) % 24, 'h'], [Math.floor(y.uptime / 60) % 60, 'm']].filter(u => u[0]).slice(0, 2).map(u => u.join('')).join(' ') || '<1m' : '';
+  const fact = (k, v, extra = '') => v ? `<div><dt>${k}</dt><dd>${esc(v)}${extra}</dd></div>` : '';
+  const quick = P.quick || [], cards = (list, icon, label) => `<div class="hx-quick">${list.map(q =>
+    `<button class="hx-qcard" data-p="${esc(q.path)}"><span class="hx-disk-ic">${icon(q)}</span><span><b>${esc(label(q))}</b><small>${esc(q.path)}</small></span></button>`).join('')}</div>`;
+  const recent = hx.recent.map(p => ({ path: p }));
   body.innerHTML = `
+    ${P.system ? `<div class="hx-sys"><div class="hx-sys-h"><span class="hx-disk-ic">${ICONS.monitor}</span><div><b>${esc(y.hostname || 'This PC')}</b><small>${esc([y.os, y.arch].filter(Boolean).join(' · '))}</small></div></div>
+      <dl>${fact('Kernel', y.kernel)}${fact('Processor', y.cpus ? `${y.cpus} cores` : '')}${fact('Load', y.load)}${fact('Uptime', up)}
+      ${y.mem_total ? fact('Memory', `${fmtSize(memUsed)} of ${fmtSize(y.mem_total)}`, `<span class="progress"><span style="width:${memUsed / y.mem_total * 100}%"></span></span>`) : ''}</dl></div>` : ''}
+    ${hx.pins.length ? `<div class="section-title">Pinned</div>${cards(hx.pins.map(p => ({ path: p })), () => HXI.pin, q => hxBase(q.path))}` : ''}
+    ${quick.length ? `<div class="section-title">Quick access</div>${cards(quick, hxQuickIcon, q => q.label)}` : ''}
+    ${recent.length ? `<div class="section-title">Recent folders</div>${cards(recent, () => HXI.clock, q => hxBase(q.path))}` : ''}
     <div class="section-title">Disks &amp; volumes</div>
     <div class="hx-disks">${P.disks.map(disk).join('') || '<div class="slabel">No disks found</div>'}</div>
     ${parts.length ? `<div class="section-title">Devices</div><div class="drive-cards">${parts.map(drv).join('')}</div>
@@ -2743,6 +3374,7 @@ function hxPaintPC(body) {
     el.onclick = () => hxGo(el.dataset.p);
     hxDropTarget(el, () => el.dataset.p);
   });
+  $$('.hx-qcard', body).forEach(b => b.onclick = () => hxGo(b.dataset.p));
   $$('.drv-open', body).forEach(b => b.onclick = () => hxGo(b.dataset.p));
   $$('.drv-mount', body).forEach(b => b.onclick = async () => {
     b.disabled = true; b.textContent = 'Mounting…';
@@ -2753,21 +3385,14 @@ function hxPaintPC(body) {
       hxGo(r.mount_path);
     } catch (e) { toast(e.message, true); b.disabled = false; b.textContent = 'Mount'; }
   });
-  $$('.drv-umount', body).forEach(b => b.onclick = async () => {
-    b.disabled = true;
-    try {
-      await api('/api/admin/host/drives/unmount', { method: 'POST', body: JSON.stringify({ name: b.dataset.n }) });
-      toast('Unmounted');
-    } catch (e) { toast(e.message, true); }
-    hxRefresh(true);
-  });
+  $$('.drv-umount', body).forEach(b => b.onclick = () => { b.disabled = true; unmountDrive(b.dataset.n, () => hxRefresh(true)); });
 }
 
 function hxPaintActions() {
   const el = $('#hx-actions');
   if (!el) return;
   if (hx.path === null) {
-    el.innerHTML = `<span class="slabel">Pick a disk to browse · right-click files for actions</span>`;
+    el.innerHTML = '';
     return;
   }
   const s = hxSelItems(), n = s.length, ro = hxRO();
@@ -2788,21 +3413,151 @@ function hxPaintActions() {
     '<span class="hx-sep"></span>' +
     btn('download', ICONS.download, 'Download', n, 'Download (folders/multiple as ZIP)') +
     btn('props', ICONS.info, 'Properties', true) +
-    `<span style="flex:1"></span>
-    <div class="view-toggle hx-vt">
-      <button class="icon-btn${hx.mode === 'list' ? ' active' : ''}" data-view="list" title="List">${HXI.list}</button>
-      <button class="icon-btn${hx.mode === 'grid' ? ' active' : ''}" data-view="grid" title="Grid">${HXI.grid}</button>
-    </div>
-    <button class="icon-btn" data-act="more" title="More">${ICONS.dots}</button>`;
+    '<span class="hx-sep"></span>' +
+    btn('sizes', HXI.sizes, hx.usage?.loading ? 'Measuring…' : 'Folder sizes', !hx.search && !hx.usage?.loading, 'Calculate the size of every folder here') +
+    `<button class="icon-btn" data-act="more" title="More">${ICONS.dots}</button>`;
   $$('[data-act]', el).forEach(b => b.onclick = e => {
     e.stopPropagation();
     if (b.dataset.act === 'more') { const r = b.getBoundingClientRect(); hxBgMenu(r.left, r.bottom + 4, true); return; }
     hxAction(b.dataset.act);
   });
-  $$('[data-view]', el).forEach(b => b.onclick = () => {
-    hx.mode = b.dataset.view;
-    localStorage.setItem('cd_hview', hx.mode);
-    hxPaintActions(); hxPaintBody();
+}
+
+// type chips on the left; sort, group, layout and details on the right
+const HX_SORTS = [['name', 'Name'], ['size', 'Size'], ['type', 'Type'], ['modified', 'Date modified'], ['owner', 'Owner']];
+const HX_GROUPS = [['', 'No grouping'], ['type', 'Type'], ['modified', 'Date modified'], ['size', 'Size']];
+function hxPaintViewbar(shown) {
+  const el = $('#hx-viewbar');
+  if (!el) return;
+  if (hx.path === null) { el.innerHTML = ''; return; }
+  const n = {};
+  shown.forEach(x => { const k = hxKind(x); n[k] = (n[k] || 0) + 1; });
+  const kinds = HX_KINDS.filter(k => n[k[0]]);
+  const chip = (k, label, c) => `<button class="hx-kchip${hx.kind === k ? ' active' : ''}" data-kind="${k}" aria-pressed="${hx.kind === k}">${label}<span>${c}</span></button>`;
+  el.innerHTML = `<div class="hx-kinds">${kinds.length > 1 ? chip('', 'All', shown.length) + kinds.map(k => chip(k[0], esc(k[1]), n[k[0]])).join('') : ''}</div>
+    <button class="btn hx-btn" data-v="sort" title="Sort">${HXI.sort}<span>${HX_SORTS.find(x => x[0] === hx.sort.k)?.[1] || 'Sort'} ${hx.sort.d > 0 ? '↑' : '↓'}</span></button>
+    <button class="btn hx-btn${hx.group ? ' on' : ''}" data-v="group" title="Group">${HXI.group}<span>${hx.group ? HX_GROUPS.find(x => x[0] === hx.group)?.[1] : 'Group'}</span></button>
+    <div class="view-toggle hx-vt">
+      <button class="icon-btn${hx.mode === 'list' ? ' active' : ''}" data-view="list" title="List" aria-label="List">${HXI.list}</button>
+      <button class="icon-btn${hx.mode === 'grid' ? ' active' : ''}" data-view="grid" title="Grid" aria-label="Grid">${HXI.grid}</button>
+    </div>
+    <button class="icon-btn hx-pane-btn${hx.pane ? ' active' : ''}" data-v="pane" title="Details panel" aria-label="Details panel" aria-pressed="${hx.pane}">${HXI.panel}</button>`;
+  const repaint = () => { hxPaintBody(); hxSelPaint(); };
+  $$('[data-kind]', el).forEach(b => b.onclick = () => { hx.kind = b.dataset.kind; hx.sel.clear(); hx.anchor = -1; repaint(); });
+  $$('[data-view]', el).forEach(b => b.onclick = () => { hx.mode = b.dataset.view; localStorage.setItem('cd_hview', hx.mode); repaint(); });
+  const setSort = v => { hx.sort = v; localStorage.setItem('cd_hsort', JSON.stringify(v)); repaint(); };
+  $$('[data-v]', el).forEach(b => b.onclick = e => {
+    e.stopPropagation();
+    const q = b.getBoundingClientRect(), tick = on => on ? HXI.check : '';
+    if (b.dataset.v === 'pane') { hx.pane = !hx.pane; localStorage.setItem('cd_hpane', hx.pane ? '1' : '0'); repaint(); }
+    else if (b.dataset.v === 'sort') ctxMenu(q.left, q.bottom + 4, [
+      ...HX_SORTS.map(([k, label]) => ({ label, icon: tick(hx.sort.k === k), fn: () => setSort({ k, d: k === 'size' || k === 'modified' ? -1 : 1 }) })), '-',
+      { label: 'Ascending', icon: tick(hx.sort.d > 0), fn: () => setSort({ k: hx.sort.k, d: 1 }) },
+      { label: 'Descending', icon: tick(hx.sort.d < 0), fn: () => setSort({ k: hx.sort.k, d: -1 }) }]);
+    else ctxMenu(q.left, q.bottom + 4, HX_GROUPS.map(([k, label]) => ({ label, icon: tick(hx.group === k), fn: () => {
+      hx.group = k; localStorage.setItem('cd_hgroup', k); repaint(); } })));
+  });
+}
+
+/* -- details pane -- */
+let hxInfoTimer = null;
+const hxPerm = m => [...'rwx'].map((_, i) => m[i] !== '-' ? ['read', 'write', 'execute'][i] : '').filter(Boolean).join(', ') || 'no access';
+function hxPaintPane() {
+  const el = $('#hx-pane');
+  if (!el) return;
+  const on = hx.pane && hx.path !== null;
+  el.parentElement.classList.toggle('with-pane', on);
+  clearTimeout(hxInfoTimer);
+  if (!on) { el.innerHTML = ''; return; }
+  const s = hxSelItems();
+  const fact = (k, v) => v ? `<dt>${k}</dt><dd>${v}</dd>` : '';
+  const ts = t => t ? esc(new Date(t * 1000).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })) : '';
+  const total = a => a.reduce((n, x) => n + hxBytes(x), 0);
+  // bytes per file type, largest first; one hue, value beside each bar
+  const breakdown = list => {
+    const by = {};
+    list.forEach(x => { const b = hxBytes(x); if (b) by[hxKind(x)] = (by[hxKind(x)] || 0) + b; });
+    const rows = Object.entries(by).sort((a, b) => b[1] - a[1]), sum = rows.reduce((n, x) => n + x[1], 0);
+    return rows.length ? `<h4>Space by type</h4><div class="hx-bars">${rows.map(([k, b]) => `<div title="${(b / sum * 100).toFixed(1)}% · ${b.toLocaleString()} bytes">
+      <span>${esc(HX_KINDS.find(z => z[0] === k)[1])}</span><span>${fmtSize(b)}</span><i><b style="width:${Math.max(1, b / rows[0][1] * 100)}%"></b></i></div>`).join('')}</div>` : '';
+  };
+  const links = (title, list, val) => list.length ? `<h4>${title}</h4><div class="hx-plist">${list.map(x =>
+    `<button data-sel="${esc(x.p)}" title="${esc(x.name)}">${fileIcon({ name: x.name, is_folder: x.dir, mime_type: x.mime_type || '' })}<span>${esc(x.name)}</span><small>${esc(val(x))}</small></button>`).join('')}</div>` : '';
+
+  if (s.length === 1) {
+    const x = s[0], d = hx.info[x.p], u = hxDU(x) || (d?.total_size !== undefined ? { size: d.total_size, files: d.files, folders: d.folders, partial: d.partial } : null);
+    const m = (x.mode || '').slice(-9), k = hxKind(x), h = hx.hash[x.p];
+    const img = k === 'image' && x.size < 25 << 20 && !x.broken;
+    el.innerHTML = `<div class="hx-pv">${img ? `<img alt="" src="${esc(hostEntryUrls(x.p).raw)}">` : fileIcon({ name: x.name, is_folder: x.dir, mime_type: x.mime_type || '' })}</div>
+      <h3>${esc(x.name)}</h3><p class="slabel">${esc(hxType(x))} · ${esc(hxSizeText(x))}</p>
+      <div class="hx-pacts"><button class="btn btn-primary" data-do="open">${x.dir || !cdFileKind({ name: x.name, mime_type: x.mime_type || '' }) ? 'Open' : 'Preview'}</button>
+        <button class="btn" data-do="dl" title="${x.dir ? 'Download as ZIP' : 'Download'}" aria-label="Download">${ICONS.download}</button>
+        <button class="btn" data-do="import" title="Copy to CloudDrive" aria-label="Copy to CloudDrive">${ICONS.cloud}</button>
+        <button class="btn" data-do="path" title="Copy path" aria-label="Copy path">${HXI.path}</button>
+        ${x.dir ? `<button class="btn${hx.pins.includes(x.p) ? ' on' : ''}" data-do="pin" title="${hx.pins.includes(x.p) ? 'Unpin' : 'Pin to Quick access'}" aria-label="Pin">${HXI.pin}</button>` : ''}</div>
+      <h4>Details</h4><dl>
+        ${fact('Location', esc(hxParent(x.p)))}
+        ${x.dir ? fact('Contains', x.items != null ? hxCount(x.items) : '') + fact('Total size', u ? `${u.partial ? '≥ ' : ''}${hxSize(u.size)}<br>${u.files.toLocaleString()} files, ${u.folders.toLocaleString()} folders` : `<button class="hx-lnk" data-do="size">Calculate</button>`)
+          : fact('Size', `${hxSize(x.size)}<br>${(x.size || 0).toLocaleString()} bytes`)}
+        ${fact('Type', esc(x.mime_type || ''))}<dt class="hx-dim hidden">Dimensions</dt><dd class="hx-dim hidden"></dd>
+        ${fact('Links to', x.link ? esc(x.link) + (x.broken ? ' (missing)' : '') : '')}
+        ${fact('Modified', ts(x.modified))}${fact('Accessed', ts(d?.accessed))}${fact('Changed', ts(d?.changed))}</dl>
+      <h4>Access</h4><dl>
+        ${fact('Owner', x.owner ? `${esc(x.owner)}<br>${hxPerm(m)}` : '')}${fact('Group', x.group ? `${esc(x.group)}<br>${hxPerm(m.slice(3))}` : '')}
+        ${fact('Others', m ? hxPerm(m.slice(6)) : '')}${fact('Mode', d?.perm ? `<code>${esc(d.perm)}</code>` : '')}
+        ${fact('CloudDrive', d ? (d.writable && !d.read_only ? 'can edit' : 'read-only') : '')}</dl>
+      ${x.dir || x.broken ? '' : `<h4>SHA-256</h4>${h && h !== '…' ? `<button class="hx-hash" data-do="hashcopy" title="Copy">${esc(h)}</button>` : `<button class="hx-lnk" data-do="hash"${h ? ' disabled' : ''}>${h ? 'Calculating…' : 'Calculate checksum'}</button>`}`}`;
+    const im = $('.hx-pv img', el);
+    if (im) {
+      im.onload = () => { if (im.naturalWidth) { const [t, v] = $$('.hx-dim', el); v.textContent = `${im.naturalWidth} × ${im.naturalHeight}`; t.classList.remove('hidden'); v.classList.remove('hidden'); } };
+      im.onerror = () => { im.outerHTML = ICONS.image; };
+    }
+    const again = () => { const c = hxSelItems(); if (state.section === 'admin-host' && c.length === 1 && c[0].p === x.p) hxPaintPane(); };
+    const act = {
+      open: () => hxOpen(x), dl: () => hxDownload([x]), path: () => copyText(x.p, 'Path copied'), pin: () => hxTogglePin(x.p),
+      import: () => hostImportDialog([x.p], x.name), hashcopy: () => copyText(h, 'Checksum copied'),
+      size: async e => {
+        e.target.disabled = true; e.target.textContent = 'Calculating…';
+        try { const v = await api('/api/admin/host/info?deep=1&path=' + encodeURIComponent(x.p)); hx.info[x.p] = v; } catch (err) { toast(err.message, true); }
+        again();
+      },
+      hash: async () => {
+        const store = hx.hash; store[x.p] = '…'; again();
+        try { store[x.p] = (await api('/api/admin/host/hash?path=' + encodeURIComponent(x.p))).sha256; }
+        catch (err) { delete store[x.p]; toast(err.message, true); }
+        again();
+      },
+    };
+    $$('[data-do]', el).forEach(b => b.onclick = e => act[b.dataset.do](e));
+    if (!d) hxInfoTimer = setTimeout(async () => {
+      const store = hx.info;
+      try { store[x.p] ||= await api('/api/admin/host/info?path=' + encodeURIComponent(x.p)); again(); } catch { /* the listing's own facts stay */ }
+    }, 150);
+    return;
+  }
+  if (s.length > 1) {
+    const dirs = s.filter(x => x.dir), unmeasured = dirs.some(x => !hxDU(x));
+    el.innerHTML = `<h3>${s.length} items selected</h3><p class="slabel">${s.length - dirs.length} files · ${dirs.length} folders</p>
+      <h4>Details</h4><dl>${fact('Total size', hxSize(total(s)) + (unmeasured ? '<br>files only' : ''))}
+        ${fact('Newest', ts(Math.max(...s.map(x => x.modified))))}${fact('Oldest', ts(Math.min(...s.map(x => x.modified))))}</dl>
+      ${breakdown(s)}${links('Largest', [...s].filter(hxBytes).sort((a, b) => hxBytes(b) - hxBytes(a)).slice(0, 5), hxSizeText)}`;
+  } else {
+    const v = hx.view, files = v.filter(x => !x.dir), M = hx.meta, pct = M.disk_total ? (M.disk_total - M.disk_free) / M.disk_total * 100 : 0;
+    el.innerHTML = `<h3>${hx.search ? 'Search results' : esc(hx.path === '/' ? 'System disk' : hxBase(hx.path))}</h3><p class="slabel hx-brk">${esc(hx.path)}</p>
+      <h4>Summary</h4><dl>${fact('Folders', (v.length - files.length).toLocaleString())}${fact('Files', files.length.toLocaleString())}
+        ${fact(hx.usage?.items ? 'Total size' : 'Size of files', hxSize(total(v)))}
+        ${fact('Last change', v.length ? ts(Math.max(...v.map(x => x.modified))) : '')}</dl>
+      ${breakdown(v)}
+      ${links('Largest', v.filter(hxBytes).sort((a, b) => hxBytes(b) - hxBytes(a)).slice(0, 5), hxSizeText)}
+      ${links('Recently changed', [...v].sort((a, b) => b.modified - a.modified).slice(0, 4), x => new Date(x.modified * 1000).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }))}
+      ${M.disk_total ? `<h4>Disk</h4><div class="progress${pct > 90 ? ' hx-full' : ''}"><div style="width:${pct}%"></div></div>
+        <p class="slabel">${fmtSize(M.disk_free)} free of ${fmtSize(M.disk_total)}${M.read_only ? ' · read-only' : ''}</p>` : ''}`;
+  }
+  $$('[data-sel]', el).forEach(b => b.onclick = () => {
+    const i = hx.view.findIndex(x => x.p === b.dataset.sel);
+    if (i < 0) return;
+    hxSelectOnly(i);
+    $(`#hx-body [data-i="${i}"]`)?.scrollIntoView({ block: 'nearest' });
   });
 }
 
@@ -2839,6 +3594,7 @@ function hxSelPaint() {
   if (all) all.checked = hx.view.length > 0 && hx.view.every(x => hx.sel.has(x.p));
   hxPaintActions();
   hxPaintStatus();
+  hxPaintPane();
 }
 function hxSelectOnly(i) { hx.sel = new Set([hx.view[i].p]); hx.anchor = i; hxSelPaint(); }
 function hxSelClear() { if (!hx.sel.size) return; hx.sel.clear(); hx.anchor = -1; hxSelPaint(); }
@@ -2899,6 +3655,7 @@ function hxAction(act, target) {
     case 'delete': return hxDelete(s);
     case 'download': return hxDownload(s);
     case 'props': return hxProps(s);
+    case 'sizes': return hxSizes();
   }
 }
 function hxPaste(dest) {
@@ -2995,6 +3752,7 @@ function hxMenu(x, y) {
   if (!prot) e.push({ label: 'Move to…', icon: ICONS.move, fn: () => hxDestDialog('move', s) });
   e.push('-');
   if (one && !prot) e.push({ label: 'Rename', icon: ICONS.rename, fn: () => hxRename(one) });
+  if (one?.dir) e.push({ label: hx.pins.includes(one.p) ? 'Unpin from Quick access' : 'Pin to Quick access', icon: HXI.pin, fn: () => hxTogglePin(one.p) });
   if (one) e.push({ label: 'Copy path', icon: HXI.path, fn: () => copyText(one.p, 'Path copied') });
   if (!prot) e.push({ label: 'Delete', icon: ICONS.trash, danger: true, fn: () => hxDelete(s) });
   e.push('-');
@@ -3017,9 +3775,10 @@ function hxBgMenu(x, y, more) {
   e.push({ label: hx.hidden ? 'Hide hidden files' : 'Show hidden files', icon: ICONS.eye, fn: () => {
     hx.hidden = !hx.hidden;
     localStorage.setItem('cd_hhidden', hx.hidden ? '1' : '0');
-    hxPaintBody(); hxPaintStatus();
+    hxPaintBody(); hxSelPaint();
   } });
   if (hx.clip) e.push({ label: 'Clear clipboard', icon: ICONS.x, fn: () => { hx.clip = null; hxPaintBody(); hxSelPaint(); } });
+  e.push({ label: hx.pins.includes(hx.path) ? 'Unpin this folder' : 'Pin this folder', icon: HXI.pin, fn: () => hxTogglePin(hx.path) });
   e.push({ label: 'Copy current path', icon: HXI.path, fn: () => copyText(hx.path, 'Path copied') });
   e.push({ label: 'Refresh', icon: ICONS.retry, fn: () => hxRefresh(true) });
   e.push('-');
@@ -3290,7 +4049,7 @@ document.addEventListener('keydown', e => {
   else if (mod && k === 'f') $('#hx-q')?.focus();
   else if (e.key === 'F2' && can('rename')) hxAction('rename');
   else if (e.key === 'Delete' && can('delete')) hxAction('delete');
-  else if (e.key === 'Enter' && s.length === 1) hxOpen(s[0]);
+  else if (e.key === 'Enter' && s.length === 1 && !e.target.closest('button, a')) hxOpen(s[0]);
   else if (e.key === 'Backspace' || (e.altKey && e.key === 'ArrowUp')) hxUp();
   else if (e.altKey && e.key === 'ArrowLeft') hxBack();
   else if (e.altKey && e.key === 'ArrowRight') hxFwd();
@@ -3415,12 +4174,14 @@ function trackImport(jobId, label) {
 }
 /* ---------------- boot ---------------- */
 (async function boot() {
+  const t = resetTokenFromHash();
+  if (t) { showReset(t); return; }
   try {
     const d = await api('/api/me');
     state.user = d.user;
-    showApp();
-    history.replaceState(navSnapshot(), ''); // mark the landing entry
   } catch {
     showLogin();
+    return;
   }
+  showApp();
 })();

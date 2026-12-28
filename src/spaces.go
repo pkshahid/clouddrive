@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"strconv"
 	"time"
@@ -44,7 +45,7 @@ func (s *Server) handleCreateSpace(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]any{"file": f})
 }
 
-// unlock attempt rate limit: 20 tries per IP+space per hour
+// unlock attempt rate limit: 20 tries per user+space per hour
 var unlockLimiter = newRateLimiter(20, time.Hour)
 
 // POST /api/spaces/{id}/unlock {password} — verify the space password and
@@ -52,8 +53,8 @@ var unlockLimiter = newRateLimiter(20, time.Hour)
 func (s *Server) handleUnlockSpace(w http.ResponseWriter, r *http.Request) {
 	u := userFrom(r)
 	id, _ := strconv.ParseInt(r.PathValue("id"), 10, 64)
-	if !unlockLimiter.allow(clientIP(r) + "|" + r.PathValue("id")) {
-		writeErr(w, 429, "too many attempts, try later")
+	if ok, wait := unlockLimiter.take(fmt.Sprintf("%d|%d", u.ID, id)); !ok {
+		writeRateLimited(w, wait)
 		return
 	}
 	hash, protected, err := s.store.SpacePasswordHash(id)

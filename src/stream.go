@@ -58,6 +58,14 @@ func (s *Server) streamCacheDir() string {
 	return filepath.Join(s.store.dataDir, "streamcache")
 }
 
+func (s *Server) streamCachePath(stem string, modTime time.Time) string {
+	return filepath.Join(s.streamCacheDir(), stem+"-"+strconv.FormatInt(modTime.Unix(), 10)+".mp4")
+}
+
+func (s *Server) streamCached(stem string, modTime time.Time) bool {
+	return isFile(s.streamCachePath(stem, modTime))
+}
+
 // purgeStreamCache drops cached transcodes for a file (called on delete and
 // when the stored file is replaced).
 func (s *Store) purgeStreamCache(id int64) {
@@ -127,6 +135,12 @@ func streamStartParam(r *http.Request) float64 {
 // serveStream serves a video for playback: direct range-capable bytes for
 // native containers, or a live ffmpeg remux/transcode to fragmented MP4.
 func (s *Server) serveStream(w http.ResponseWriter, r *http.Request, f *FileItem) {
+	s.serveStreamAs(w, r, f, strconv.FormatInt(f.ID, 10))
+}
+
+// serveStreamAs is serveStream with an explicit transcode-cache stem, for
+// blobs whose IDs come from another table (CDN objects).
+func (s *Server) serveStreamAs(w http.ResponseWriter, r *http.Request, f *FileItem, stem string) {
 	ext := strings.ToLower(filepath.Ext(f.Name))
 	native := nativeVideoExts[ext] || strings.HasPrefix(f.MimeType, "video/mp4") ||
 		strings.HasPrefix(f.MimeType, "video/webm") ||
@@ -136,8 +150,13 @@ func (s *Server) serveStream(w http.ResponseWriter, r *http.Request, f *FileItem
 		s.serveFileContent(w, r, f, true)
 		return
 	}
-	s.serveStreamPath(w, r, filepath.Join(s.store.StorageDir(), f.storagePath),
-		f.Name, f.UpdatedAt, strconv.FormatInt(f.ID, 10))
+	// a finished transcode plays even while the original's drive is offline
+	path, err := s.store.BlobPath(f.storagePath)
+	if err != nil && !s.streamCached(stem, f.UpdatedAt) {
+		writeBlobErr(w, err)
+		return
+	}
+	s.serveStreamPath(w, r, path, f.Name, f.UpdatedAt, stem)
 }
 
 // serveStreamPath runs the ffmpeg pipeline for a file at an arbitrary path —
@@ -153,8 +172,7 @@ func (s *Server) serveStream(w http.ResponseWriter, r *http.Request, f *FileItem
 func (s *Server) serveStreamPath(w http.ResponseWriter, r *http.Request, path, name string, modTime time.Time, cacheStem string) {
 	start := streamStartParam(r)
 
-	cachePath := filepath.Join(s.streamCacheDir(),
-		cacheStem+"-"+strconv.FormatInt(modTime.Unix(), 10)+".mp4")
+	cachePath := s.streamCachePath(cacheStem, modTime)
 	// Finished seekable file — normal range serving.
 	if cf, err := os.Open(cachePath); err == nil {
 		defer cf.Close()

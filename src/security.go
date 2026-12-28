@@ -1,9 +1,14 @@
 package main
 
 import (
-	"net"
+	"fmt"
+	"log"
+	"math"
 	"net/http"
+	"net/netip"
 	"net/url"
+	"os"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -24,16 +29,32 @@ func newRateLimiter(limit int, window time.Duration) *rateLimiter {
 	return &rateLimiter{hits: map[string][]time.Time{}, limit: limit, window: window}
 }
 
-// allow records a hit and reports whether the key is still within the limit.
-func (rl *rateLimiter) allow(key string) bool {
+// maxLimiterKeys bounds memory under floods of distinct keys.
+const maxLimiterKeys = 100000
+
+// take records a hit. When the key is over its limit it records nothing and
+// returns how long until the next attempt is allowed.
+func (rl *rateLimiter) take(key string) (bool, time.Duration) {
 	now := time.Now()
 	rl.mu.Lock()
 	defer rl.mu.Unlock()
-	// guard against unbounded growth under spoofed-key floods
-	if len(rl.hits) > 100000 {
-		rl.hits = map[string][]time.Time{}
-	}
 	cutoff := now.Add(-rl.window)
+	if len(rl.hits) >= maxLimiterKeys {
+		// drop expired keys first — wiping everything would let a flood
+		// clear an active lockout
+		for k, ts := range rl.hits {
+			if len(ts) == 0 || ts[len(ts)-1].Before(cutoff) {
+				delete(rl.hits, k)
+			}
+		}
+		if len(rl.hits) >= maxLimiterKeys {
+			for k, ts := range rl.hits {
+				if len(ts) < rl.limit {
+					delete(rl.hits, k)
+				}
+			}
+		}
+	}
 	ts := rl.hits[key]
 	keep := ts[:0]
 	for _, t := range ts {
@@ -43,23 +64,123 @@ func (rl *rateLimiter) allow(key string) bool {
 	}
 	if len(keep) >= rl.limit {
 		rl.hits[key] = keep
-		return false
+		return false, keep[len(keep)-rl.limit].Add(rl.window).Sub(now)
 	}
 	rl.hits[key] = append(keep, now)
-	return true
+	return true, 0
 }
 
-// clientIP derives the client address for rate limiting, honoring the
-// X-Forwarded-For first hop set by the reverse proxy in front of the app.
-func clientIP(r *http.Request) string {
-	if xff := r.Header.Get("X-Forwarded-For"); xff != "" {
-		return strings.TrimSpace(strings.SplitN(xff, ",", 2)[0])
+// allow is take without the wait time.
+func (rl *rateLimiter) allow(key string) bool {
+	ok, _ := rl.take(key)
+	return ok
+}
+
+// refund removes the latest hit, so successful attempts don't count.
+func (rl *rateLimiter) refund(key string) {
+	rl.mu.Lock()
+	defer rl.mu.Unlock()
+	if ts := rl.hits[key]; len(ts) > 1 {
+		rl.hits[key] = ts[:len(ts)-1]
+	} else {
+		delete(rl.hits, key)
 	}
-	ip, _, err := net.SplitHostPort(r.RemoteAddr)
+}
+
+// reset forgets a key entirely.
+func (rl *rateLimiter) reset(key string) {
+	rl.mu.Lock()
+	defer rl.mu.Unlock()
+	delete(rl.hits, key)
+}
+
+// writeRateLimited answers 429 with Retry-After and a readable wait time.
+func writeRateLimited(w http.ResponseWriter, wait time.Duration) {
+	secs := int(math.Ceil(wait.Seconds()))
+	if secs < 1 {
+		secs = 1
+	}
+	human := fmt.Sprintf("%d seconds", secs)
+	if secs > 90 {
+		human = fmt.Sprintf("%d minutes", (secs+59)/60)
+	}
+	w.Header().Set("Retry-After", strconv.Itoa(secs))
+	writeJSON(w, http.StatusTooManyRequests, map[string]any{
+		"error":       "too many attempts — try again in " + human,
+		"retry_after": secs,
+	})
+}
+
+// trustedProxies lists the networks whose X-Forwarded-For is believed.
+// TRUSTED_PROXIES (comma-separated CIDRs/IPs, or "none") overrides the
+// default of loopback + private ranges, which covers a reverse proxy on the
+// same host, LAN or docker network.
+var trustedProxies = parseTrustedProxies(os.Getenv("TRUSTED_PROXIES"))
+
+func parseTrustedProxies(v string) []netip.Prefix {
+	v = strings.TrimSpace(v)
+	if v == "" {
+		v = "127.0.0.0/8,::1/128,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,fc00::/7"
+	}
+	var out []netip.Prefix
+	if strings.EqualFold(v, "none") {
+		return out
+	}
+	for _, f := range strings.Split(v, ",") {
+		f = strings.TrimSpace(f)
+		if f == "" {
+			continue
+		}
+		if p, err := netip.ParsePrefix(f); err == nil {
+			out = append(out, p)
+		} else if a, err := netip.ParseAddr(f); err == nil {
+			out = append(out, netip.PrefixFrom(a, a.BitLen()))
+		} else {
+			log.Printf("TRUSTED_PROXIES: ignoring invalid entry %q", f)
+		}
+	}
+	return out
+}
+
+func isTrustedProxy(a netip.Addr) bool {
+	for _, p := range trustedProxies {
+		if p.Contains(a) {
+			return true
+		}
+	}
+	return false
+}
+
+// clientIP derives the client address for rate limiting. X-Forwarded-For is
+// honored only when the peer is a trusted proxy, and is read right to left:
+// each proxy appends the address it saw, so the first untrusted hop from the
+// right is the real client and anything further left may be forged.
+func clientIP(r *http.Request) string {
+	ap, err := netip.ParseAddrPort(r.RemoteAddr)
 	if err != nil {
 		return r.RemoteAddr
 	}
-	return ip
+	ip := ap.Addr().Unmap()
+	if isTrustedProxy(ip) {
+		hops := strings.Split(strings.Join(r.Header.Values("X-Forwarded-For"), ","), ",")
+		for i := len(hops) - 1; i >= 0; i-- {
+			a, err := netip.ParseAddr(strings.TrimSpace(hops[i]))
+			if err != nil {
+				break
+			}
+			ip = a.Unmap().WithZone("")
+			if !isTrustedProxy(ip) {
+				break
+			}
+		}
+	}
+	if ip.Is6() {
+		// one IPv6 customer holds at least a /64 — limit the whole block
+		if p, err := ip.Prefix(64); err == nil {
+			return p.String()
+		}
+	}
+	return ip.String()
 }
 
 // ---------- security headers + CSRF ----------

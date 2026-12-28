@@ -313,8 +313,18 @@ func (s *Store) ResetStuckTelegram() {
 	s.db.Exec(`UPDATE telegram_files SET status='pending', updated_at=now() WHERE status='downloading'`)
 }
 
-func (s *Store) ListTelegramFiles() ([]TelegramFile, error) {
-	rows, err := s.db.Query(`SELECT ` + tgCols + ` FROM telegram_files ORDER BY id DESC LIMIT 100`)
+// ListTelegramFiles returns up to limit queue rows. view "active" = pending and
+// downloading in processing order; "history" = finished, most recent first;
+// anything else = everything, newest first.
+func (s *Store) ListTelegramFiles(view string, limit int) ([]TelegramFile, error) {
+	filter := `ORDER BY id DESC`
+	switch view {
+	case "active":
+		filter = `WHERE status IN ('pending','downloading') ORDER BY (status='downloading') DESC, id`
+	case "history":
+		filter = `WHERE status NOT IN ('pending','downloading') ORDER BY updated_at DESC, id DESC`
+	}
+	rows, err := s.db.Query(`SELECT `+tgCols+` FROM telegram_files `+filter+` LIMIT $1`, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -824,20 +834,22 @@ func (s *Server) telegramDownload(cfg TelegramConfig, f *TelegramFile) {
 		return
 	}
 	// path destinations land on the filesystem; home/folder destinations
-	// stage a blob in StorageDir that becomes a real files row
+	// stage a blob that becomes a real files row
 	storage := ""
 	var dst string
+	var out *os.File
+	discard := func() { os.Remove(dst) }
 	if dest.kind == "path" {
 		if err := os.MkdirAll(dest.path, 0o755); err != nil {
 			fail(err)
 			return
 		}
 		dst = uniqueTelegramPath(dest.path, name)
+		out, err = os.Create(dst)
 	} else {
-		storage = randToken(16)
-		dst = filepath.Join(s.store.StorageDir(), storage)
+		storage, out, err = s.store.CreateBlob(f.FileSize)
+		discard = func() { s.store.RemoveBlob(storage) }
 	}
-	out, err := os.Create(dst)
 	if err != nil {
 		fail(err)
 		return
@@ -866,9 +878,11 @@ func (s *Server) telegramDownload(cfg TelegramConfig, f *TelegramFile) {
 			break
 		}
 	}
-	out.Close()
+	if cerr := out.Close(); copyErr == nil {
+		copyErr = cerr
+	}
 	if copyErr != nil {
-		os.Remove(dst)
+		discard()
 		fail(copyErr)
 		return
 	}
@@ -882,7 +896,7 @@ func (s *Server) telegramDownload(cfg TelegramConfig, f *TelegramFile) {
 		finalName = s.store.uniqueChildName(dest.ownerID, dest.parentID, name, false)
 		nf, err := s.store.CreateFile(dest.ownerID, dest.parentID, finalName, mimeType, written, storage)
 		if err != nil {
-			os.Remove(dst)
+			discard()
 			fail(err)
 			return
 		}
@@ -1322,7 +1336,7 @@ func (s *Server) handleTelegramDestinations(w http.ResponseWriter, r *http.Reque
 			items = append(items, opt{fmt.Sprintf("folder:%d", sp.ID), label, "Shared Spaces"})
 		}
 	}
-	for _, d := range realDisks(s.store.StorageDir()) {
+	for _, d := range realDisks(s.store.StorageDirs()) {
 		if d.ReadOnly || !d.External {
 			continue
 		}
@@ -1335,7 +1349,12 @@ func (s *Server) handleTelegramDestinations(w http.ResponseWriter, r *http.Reque
 
 // GET /api/admin/telegram/queue — recent queue rows
 func (s *Server) handleTelegramQueue(w http.ResponseWriter, r *http.Request) {
-	items, err := s.store.ListTelegramFiles()
+	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
+	if limit < 1 || limit > 1000 {
+		limit = 100
+	}
+	// one extra row tells the UI whether there is more to load
+	items, err := s.store.ListTelegramFiles(r.URL.Query().Get("view"), limit+1)
 	if err != nil {
 		writeErr(w, 500, "failed")
 		return
@@ -1343,7 +1362,15 @@ func (s *Server) handleTelegramQueue(w http.ResponseWriter, r *http.Request) {
 	if items == nil {
 		items = []TelegramFile{}
 	}
-	writeJSON(w, 200, map[string]any{"items": items})
+	more := len(items) > limit
+	if more {
+		items = items[:limit]
+	}
+	cfg := s.store.TelegramConfig()
+	writeJSON(w, 200, map[string]any{
+		"items": items, "more": more, "stats": s.store.TelegramStats(),
+		"configured": cfg.TokenSet && cfg.ChatID != 0, "enabled": cfg.Enabled,
+	})
 }
 
 // POST /api/admin/telegram/queue/{id}/retry — requeue a failed download

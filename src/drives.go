@@ -13,6 +13,7 @@ import (
 	"bufio"
 	"encoding/json"
 	"errors"
+	"log"
 	"net/http"
 	"os"
 	"os/exec"
@@ -21,6 +22,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 )
 
@@ -253,45 +255,122 @@ func (s *Server) handleHostDriveMount(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 200, map[string]any{"mount_path": d.HostPath, "already": true})
 		return
 	}
-	if d.MountPath != "" {
-		writeJSON(w, 200, map[string]any{"mount_path": d.MountPath, "already": true})
+	holdDrive(in.Name, false)
+	already := d.MountPath != ""
+	ro, err := mountDrive(in.Name)
+	if err != nil {
+		writeErr(w, 500, err.Error())
 		return
+	}
+	// the drive may hold files from an earlier storage folder
+	if err := s.store.rescanStorage(); err != nil {
+		log.Printf("storage scan: %v", err)
 	}
 	target := filepath.Join(drivesRoot, in.Name)
-	os.MkdirAll(drivesRoot, 0o755)
-	if err := os.Mkdir(target, 0o755); err != nil && !os.IsExist(err) {
-		writeErr(w, 500, "cannot create mount dir: "+err.Error())
-		return
-	}
-	// mknod the block device under DATADIR if it isn't there yet
-	devNode := filepath.Join(devNodeDir(), in.Name)
-	os.MkdirAll(devNodeDir(), 0o750)
-	if _, err := os.Stat(devNode); err != nil {
-		parts, _ := hostPartitions()
-		mm, ok := parts[in.Name]
-		if !ok {
-			writeErr(w, 404, "device not found")
-			return
-		}
-		if err := syscall.Mknod(devNode, syscall.S_IFBLK|0o660, mkdev(mm[0], mm[1])); err != nil {
-			writeErr(w, 500, "cannot create device node: "+err.Error())
-			return
-		}
-	}
-	ro, err := mountDev(devNode, target)
-	if err != nil {
-		os.Remove(target)
-		writeErr(w, 500, "mount failed: "+err.Error()+
-			" (needs SYS_ADMIN + block-device access — see AGENTS.md)")
+	if already {
+		writeJSON(w, 200, map[string]any{"mount_path": target, "already": true})
 		return
 	}
 	writeJSON(w, 200, map[string]any{"mount_path": target, "read_only": ro})
 }
 
-// POST /api/admin/host/drives/unmount {name}
+// driveMu serialises mounts: the storage watcher and admins may race.
+var (
+	driveMu   sync.Mutex
+	heldMu    sync.Mutex
+	heldDrive = map[string]bool{} // unmounted by an admin: don't auto-remount
+)
+
+func holdDrive(name string, held bool) {
+	heldMu.Lock()
+	heldDrive[name] = held
+	heldMu.Unlock()
+}
+
+func driveHeld(name string) bool {
+	heldMu.Lock()
+	defer heldMu.Unlock()
+	return heldDrive[name]
+}
+
+// ensureDevNode mknods the block device under DATADIR, replacing a node whose
+// device numbers have changed since.
+func ensureDevNode(name string) (string, error) {
+	parts, err := hostPartitions()
+	if err != nil {
+		return "", err
+	}
+	mm, ok := parts[name]
+	if !ok {
+		return "", errors.New("device not found")
+	}
+	dev := mkdev(mm[0], mm[1])
+	node := filepath.Join(devNodeDir(), name)
+	var st syscall.Stat_t
+	if err := syscall.Stat(node, &st); err == nil {
+		if st.Rdev == uint64(dev) {
+			return node, nil
+		}
+		os.Remove(node)
+	}
+	os.MkdirAll(devNodeDir(), 0o750)
+	if err := syscall.Mknod(node, syscall.S_IFBLK|0o660, dev); err != nil {
+		return "", errors.New("cannot create device node: " + err.Error())
+	}
+	return node, nil
+}
+
+// probeUUID asks blkid for the device's filesystem UUID.
+func probeUUID(devNode string) string {
+	out, err := exec.Command("blkid", "-o", "value", "-s", "UUID", devNode).Output()
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(out))
+}
+
+// mountDrive mounts a block device at /drives/<name> unless it already is.
+func mountDrive(name string) (readOnly bool, err error) {
+	driveMu.Lock()
+	defer driveMu.Unlock()
+	target := filepath.Join(drivesRoot, name)
+	if driveMounted(target) {
+		return false, nil
+	}
+	node, err := ensureDevNode(name)
+	if err != nil {
+		return false, err
+	}
+	os.MkdirAll(drivesRoot, 0o755)
+	if err := os.Mkdir(target, 0o755); err != nil && !os.IsExist(err) {
+		return false, errors.New("cannot create mount dir: " + err.Error())
+	}
+	ro, err := mountDev(node, target)
+	if err != nil {
+		os.Remove(target)
+		return false, errors.New("mount failed: " + err.Error() +
+			" (needs SYS_ADMIN + block-device access — see AGENTS.md)")
+	}
+	return ro, nil
+}
+
+func unmountDrive(name string) error {
+	driveMu.Lock()
+	defer driveMu.Unlock()
+	target := filepath.Join(drivesRoot, name)
+	if err := syscall.Unmount(target, 0); err != nil {
+		return err
+	}
+	os.Remove(target)
+	return nil
+}
+
+// POST /api/admin/host/drives/unmount {name, force?} — 409 without force when
+// the drive holds stored files
 func (s *Server) handleHostDriveUnmount(w http.ResponseWriter, r *http.Request) {
 	var in struct {
-		Name string `json:"name"`
+		Name  string `json:"name"`
+		Force bool   `json:"force"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&in); err != nil || !devNameRe.MatchString(in.Name) {
 		writeErr(w, 400, "bad device name")
@@ -308,7 +387,22 @@ func (s *Server) handleHostDriveUnmount(w http.ResponseWriter, r *http.Request) 
 		writeErr(w, 400, "not mounted by CloudDrive")
 		return
 	}
+	usedForStorage := false
+	for _, dir := range s.store.StorageDirs() {
+		usedForStorage = usedForStorage || driveName(dir) == in.Name
+	}
+	if usedForStorage && !in.Force {
+		writeJSON(w, 409, map[string]any{"storage": true,
+			"error": "CloudDrive stores files on this drive — they'll be unavailable until it's mounted again"})
+		return
+	}
+	holdDrive(in.Name, true)
 	if err := syscall.Unmount(target, 0); err != nil {
+		if usedForStorage { // a lazy detach could cut off a file being written
+			holdDrive(in.Name, false)
+			writeErr(w, 409, "the drive is busy — files on it are in use, try again in a moment")
+			return
+		}
 		if err2 := syscall.Unmount(target, syscall.MNT_DETACH); err2 != nil {
 			writeErr(w, 500, "unmount failed: "+err2.Error())
 			return

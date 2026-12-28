@@ -67,6 +67,12 @@ type hostEntry struct {
 	Modified int64  `json:"modified"`
 	Mount    bool   `json:"mount,omitempty"`
 	MIME     string `json:"mime_type,omitempty"`
+	Mode     string `json:"mode,omitempty"`  // -rwxr-xr-x
+	Owner    string `json:"owner,omitempty"` // host account name, or the numeric id
+	Group    string `json:"group,omitempty"`
+	Link     string `json:"link,omitempty"`   // symlink target
+	Broken   bool   `json:"broken,omitempty"` // symlink whose target can't be reached
+	Items    *int   `json:"items,omitempty"`  // folders: direct children (nil = not counted)
 }
 
 // GET /api/admin/host?path=/some/dir
@@ -92,16 +98,25 @@ func (s *Server) handleHostList(w http.ResponseWriter, r *http.Request) {
 	}
 	// mount points visible inside the root (host drives, bind mounts)
 	mounts := map[string]bool{}
-	for _, d := range listDisks("") {
+	for _, d := range listDisks(nil) {
 		mounts[d.Path] = true
 	}
 	items := make([]hostEntry, 0, len(ents))
+	names := newHostNames()
+	countUntil := time.Now().Add(400 * time.Millisecond) // counting must never hold up a listing
 	for _, e := range ents {
 		ep := filepath.Join(full, e.Name())
 		var h hostEntry
 		h.Name = e.Name()
 		h.Mount = mounts[ep]
+		if e.Type()&os.ModeSymlink != 0 {
+			h.Link, _ = os.Readlink(ep)
+		}
 		if fi, err := os.Stat(ep); err == nil { // follows symlinks so linked dirs open
+			names.fill(&h, fi)
+			if fi.IsDir() && !hostSearchSkip[filepath.Join(rel, h.Name)] && time.Now().Before(countUntil) {
+				h.Items = countDir(ep)
+			}
 			h.Dir = fi.IsDir()
 			if !fi.IsDir() {
 				h.Size = fi.Size()
@@ -109,7 +124,11 @@ func (s *Server) handleHostList(w http.ResponseWriter, r *http.Request) {
 			h.Modified = fi.ModTime().Unix()
 		} else {
 			h.Dir = e.IsDir()
-			h.Modified = time.Now().Unix()
+			h.Broken = h.Link != ""
+			if li, err := e.Info(); err == nil {
+				h.Modified = li.ModTime().Unix()
+				names.fill(&h, li)
+			}
 		}
 		if !h.Dir {
 			h.MIME = mime.TypeByExtension(strings.ToLower(filepath.Ext(e.Name())))
@@ -382,14 +401,12 @@ func (s *Server) runHostImport(ctx context.Context, j *hostImportJob, paths []st
 		j.set(func() { j.current = fi.Name() })
 		name := s.store.uniqueChildName(ownerID, parent, fi.Name(), fi.IsDir())
 		if !fi.IsDir() {
-			storage := randToken(16)
-			dst := filepath.Join(s.store.StorageDir(), storage)
 			src, err := os.Open(full)
 			if err != nil {
 				j.addFail(full, "read failed: "+err.Error())
 				return nil
 			}
-			df, err := os.Create(dst)
+			storage, df, err := s.store.CreateBlob(fi.Size())
 			if err != nil {
 				src.Close()
 				j.addFail(full, "copy failed: "+err.Error())
@@ -397,9 +414,11 @@ func (s *Server) runHostImport(ctx context.Context, j *hostImportJob, paths []st
 			}
 			err = copyCtx(ctx, df, src, func(n int64) { j.set(func() { j.doneBytes += n }) })
 			src.Close()
-			df.Close()
+			if cerr := df.Close(); err == nil {
+				err = cerr
+			}
 			if err != nil {
-				os.Remove(dst)
+				s.store.RemoveBlob(storage)
 				if ctx.Err() == nil {
 					j.addFail(full, "copy failed: "+err.Error())
 				}
@@ -408,7 +427,7 @@ func (s *Server) runHostImport(ctx context.Context, j *hostImportJob, paths []st
 			mt := mime.TypeByExtension(strings.ToLower(filepath.Ext(name)))
 			if mt == "" {
 				// sniff content for extensions Go doesn't map
-				if sf, err := os.Open(dst); err == nil {
+				if sf, err := s.store.OpenBlob(storage); err == nil {
 					head := make([]byte, 512)
 					if n, err := sf.Read(head); err == nil && n > 0 {
 						mt = http.DetectContentType(head[:n])
@@ -421,7 +440,7 @@ func (s *Server) runHostImport(ctx context.Context, j *hostImportJob, paths []st
 			}
 			nf, err := s.store.CreateFile(ownerID, parent, name, mt, fi.Size(), storage)
 			if err != nil {
-				os.Remove(dst)
+				s.store.RemoveBlob(storage)
 				j.addFail(full, "save failed: "+err.Error())
 				return nil
 			}

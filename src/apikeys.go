@@ -12,10 +12,10 @@ import (
 	"io"
 	"mime"
 	"net/http"
-	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 )
 
 var apiScopes = map[string]bool{"read": true, "write": true, "delete": true}
@@ -48,6 +48,9 @@ func normScopes(raw string) (string, bool) {
 	return strings.Join(ok, ","), true
 }
 
+// failed API-key lookups per address
+var apiKeyFailLimiter = newRateLimiter(30, 10*time.Minute)
+
 // requireAPI authenticates a request with an API key and enforces `need`
 // scope, then runs `next` with the key's owner in the request context.
 func (s *Server) requireAPI(need string, next http.HandlerFunc) http.HandlerFunc {
@@ -65,6 +68,12 @@ func (s *Server) requireAPI(need string, next http.HandlerFunc) http.HandlerFunc
 		}
 		k, err := s.store.LookupAPIKey(tok)
 		if err != nil {
+			// only bad keys count, so a valid key is never locked out by a
+			// misconfigured client sharing its address
+			if ok, wait := apiKeyFailLimiter.take(clientIP(r)); !ok {
+				writeRateLimited(w, wait)
+				return
+			}
 			writeErr(w, 401, "invalid api key")
 			return
 		}
@@ -131,12 +140,12 @@ func (s *Server) handleAPIUpload(w http.ResponseWriter, r *http.Request) {
 		parentID = &pid
 		ownerID = parent.OwnerID
 	}
-	if ex, err := s.store.FindChild(ownerID, parentID, name); err == nil && ex != nil {
+	ex, err := s.store.FindChild(ownerID, parentID, name)
+	if err == nil && ex != nil {
 		if ow := r.URL.Query().Get("overwrite"); ow != "1" && ow != "true" {
 			writeConflict(w, ex)
 			return
 		}
-		s.store.DeleteFile(ex.ID) // replace the existing sibling
 	}
 	mimeType := r.Header.Get("Content-Type")
 	if mimeType == "" || mimeType == "application/octet-stream" {
@@ -144,23 +153,22 @@ func (s *Server) handleAPIUpload(w http.ResponseWriter, r *http.Request) {
 			mimeType = mt
 		}
 	}
-	storageName := randToken(16)
-	dstPath := filepath.Join(s.store.StorageDir(), storageName)
-	dst, err := os.Create(dstPath)
+	body := &readErrTracker{r: r.Body}
+	storageName, size, err := s.store.WriteBlob(body, r.ContentLength)
 	if err != nil {
-		writeErr(w, 500, "failed")
+		if body.err != nil {
+			writeErr(w, 400, "upload failed")
+		} else {
+			writeBlobErr(w, err)
+		}
 		return
 	}
-	size, err := io.Copy(dst, r.Body)
-	dst.Close()
-	if err != nil {
-		os.Remove(dstPath)
-		writeErr(w, 400, "upload failed")
-		return
+	if ex != nil {
+		s.store.DeleteFile(ex.ID) // replace the existing sibling
 	}
 	f, err := s.store.CreateFile(ownerID, parentID, name, mimeType, size, storageName)
 	if err != nil {
-		os.Remove(dstPath)
+		s.store.RemoveBlob(storageName)
 		writeErr(w, 500, "failed")
 		return
 	}
@@ -279,4 +287,19 @@ func (s *Server) handleAdminAPIKeys(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, 200, map[string]any{"items": items})
+}
+
+// readErrTracker remembers a client-side read failure, to tell a broken
+// upload from a storage problem.
+type readErrTracker struct {
+	r   io.Reader
+	err error
+}
+
+func (t *readErrTracker) Read(p []byte) (int, error) {
+	n, err := t.r.Read(p)
+	if err != nil && err != io.EOF {
+		t.err = err
+	}
+	return n, err
 }

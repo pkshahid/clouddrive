@@ -8,10 +8,8 @@ package main
 import (
 	"encoding/json"
 	"fmt"
-	"io"
 	"mime"
 	"net/http"
-	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -207,7 +205,7 @@ func (s *Server) handleCDNDeleteFolder(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	for _, p := range paths {
-		os.Remove(filepath.Join(s.store.StorageDir(), p))
+		s.store.RemoveBlob(p)
 	}
 	writeJSON(w, 200, map[string]any{"ok": true, "deleted_objects": len(paths)})
 }
@@ -257,6 +255,7 @@ func (s *Server) handleCDNUpload(w http.ResponseWriter, r *http.Request) {
 		ownerID, folderID = folder.OwnerID, &folder.ID
 	}
 	saved := []CDNObject{}
+	var saveErr error
 	for _, fh := range files {
 		src, err := fh.Open()
 		if err != nil {
@@ -269,18 +268,10 @@ func (s *Server) handleCDNUpload(w http.ResponseWriter, r *http.Request) {
 				mimeType = mt
 			}
 		}
-		storageName := randToken(16)
-		dstPath := filepath.Join(s.store.StorageDir(), storageName)
-		dst, err := os.Create(dstPath)
-		if err != nil {
-			src.Close()
-			continue
-		}
-		size, err := io.Copy(dst, src)
-		dst.Close()
+		storageName, size, err := s.store.WriteBlob(src, fh.Size)
 		src.Close()
 		if err != nil {
-			os.Remove(dstPath)
+			saveErr = err
 			continue
 		}
 		var o *CDNObject
@@ -298,11 +289,16 @@ func (s *Server) handleCDNUpload(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		if err != nil {
-			os.Remove(dstPath)
+			s.store.RemoveBlob(storageName)
+			saveErr = err
 			continue
 		}
 		o.URL = s.cdnURL(r, o.Key)
 		saved = append(saved, *o)
+	}
+	if len(saved) == 0 && saveErr != nil {
+		writeBlobErr(w, saveErr)
+		return
 	}
 	writeJSON(w, 200, map[string]any{"items": saved})
 }
@@ -324,9 +320,7 @@ func (s *Server) handleCDNDelete(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 500, "failed")
 		return
 	}
-	if o.StoragePath != "" {
-		os.Remove(filepath.Join(s.store.StorageDir(), o.StoragePath))
-	}
+	s.store.RemoveBlob(o.StoragePath)
 	writeJSON(w, 200, map[string]bool{"ok": true})
 }
 
@@ -338,10 +332,9 @@ func (s *Server) handleCDNServe(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 404, "not found")
 		return
 	}
-	path := filepath.Join(s.store.StorageDir(), o.StoragePath)
-	f, err := os.Open(path)
+	f, err := s.store.OpenBlob(o.StoragePath)
 	if err != nil {
-		writeErr(w, 404, "file data missing")
+		writeBlobErr(w, err)
 		return
 	}
 	defer f.Close()
@@ -371,4 +364,24 @@ func (s *Server) handleCDNServe(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Disposition", fmt.Sprintf("inline; filename*=UTF-8''%s", sanitizeName(o.Name)))
 	}
 	http.ServeContent(w, r, o.Name, fileModTime(f), f)
+}
+
+// GET /api/cdn/{id}/stream — in-app video preview: native containers are
+// served directly, everything else goes through the shared ffmpeg pipeline
+func (s *Server) handleCDNStream(w http.ResponseWriter, r *http.Request) {
+	u := userFrom(r)
+	id, _ := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	o, err := s.store.GetCDNObject(id)
+	if err != nil {
+		writeErr(w, 404, "not found")
+		return
+	}
+	if o.OwnerID != u.ID && u.Role != "admin" {
+		writeErr(w, 403, "no access")
+		return
+	}
+	s.serveStreamAs(w, r, &FileItem{
+		ID: o.ID, Name: o.Name, MimeType: o.MimeType, Size: o.Size,
+		storagePath: o.StoragePath, UpdatedAt: o.CreatedAt,
+	}, "cdn-"+strconv.FormatInt(o.ID, 10))
 }

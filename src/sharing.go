@@ -2,10 +2,8 @@ package main
 
 import (
 	"encoding/json"
-	"io"
 	"mime"
 	"net/http"
-	"os"
 	"path/filepath"
 	"strconv"
 	"time"
@@ -403,6 +401,7 @@ func (s *Server) handlePublicUpload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var saved []FileItem
+	var saveErr error
 	for _, fh := range files {
 		src, err := fh.Open()
 		if err != nil {
@@ -415,26 +414,23 @@ func (s *Server) handlePublicUpload(w http.ResponseWriter, r *http.Request) {
 				mimeType = mt
 			}
 		}
-		storageName := randToken(16)
-		dstPath := filepath.Join(s.store.StorageDir(), storageName)
-		dst, err := os.Create(dstPath)
-		if err != nil {
-			src.Close()
-			continue
-		}
-		size, err := io.Copy(dst, src)
-		dst.Close()
+		storageName, size, err := s.store.WriteBlob(src, fh.Size)
 		src.Close()
 		if err != nil {
-			os.Remove(dstPath)
+			saveErr = err
 			continue
 		}
 		nf, err := s.store.CreateFile(f.OwnerID, &f.ID, name, mimeType, size, storageName)
 		if err != nil {
-			os.Remove(dstPath)
+			s.store.RemoveBlob(storageName)
+			saveErr = err
 			continue
 		}
 		saved = append(saved, *nf)
+	}
+	if len(saved) == 0 && saveErr != nil {
+		writeBlobErr(w, saveErr)
+		return
 	}
 	writeJSON(w, 200, map[string]any{"items": saved})
 }

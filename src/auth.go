@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"log"
 	"net/http"
 	"regexp"
 	"strings"
@@ -71,19 +72,17 @@ func (s *Server) requireAdmin(next http.HandlerFunc) http.HandlerFunc {
 	})
 }
 
-// login brute-force guards: 15 attempts/IP/10min, and 10 attempts per
-// account per 10min so credential stuffing one account stays slow even
-// across rotating source addresses.
+// login brute-force guards; only failed attempts count. The account+address
+// limit trips first, so someone hammering an account locks out themselves and
+// not its owner; the account-wide cap slows attacks spread over many
+// addresses, and the per-address cap slows password spraying.
 var (
-	loginIPLimiter  = newRateLimiter(15, 10*time.Minute)
-	loginUsrLimiter = newRateLimiter(10, 10*time.Minute)
+	loginPairLimiter = newRateLimiter(5, 15*time.Minute)
+	loginIPLimiter   = newRateLimiter(20, 15*time.Minute)
+	loginUsrLimiter  = newRateLimiter(50, 15*time.Minute)
 )
 
 func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
-	if !loginIPLimiter.allow("ip:" + clientIP(r)) {
-		writeErr(w, 429, "too many login attempts, try again later")
-		return
-	}
 	var in struct {
 		Username string `json:"username"`
 		Password string `json:"password"`
@@ -92,15 +91,35 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, "bad request")
 		return
 	}
-	if !loginUsrLimiter.allow("u:" + strings.ToLower(in.Username)) {
-		writeErr(w, 429, "too many login attempts, try again later")
-		return
+	ip, user := clientIP(r), strings.ToLower(in.Username)
+	if len(user) > 128 {
+		user = user[:128]
+	}
+	// hits are recorded before the (slow) password check so parallel
+	// requests can't slip past the limit, and refunded on success
+	type guard struct {
+		rl  *rateLimiter
+		key string
+	}
+	guards := []guard{{loginPairLimiter, ip + "|" + user}, {loginIPLimiter, ip}, {loginUsrLimiter, user}}
+	for i, g := range guards {
+		if ok, wait := g.rl.take(g.key); !ok {
+			for _, p := range guards[:i] {
+				p.rl.refund(p.key)
+			}
+			log.Printf("auth: login rate limit hit for %q from %s", user, ip)
+			writeRateLimited(w, wait)
+			return
+		}
 	}
 	u, err := s.store.CheckPassword(in.Username, in.Password)
 	if err != nil {
 		writeErr(w, 401, "invalid username or password")
 		return
 	}
+	loginPairLimiter.reset(guards[0].key)
+	loginIPLimiter.refund(ip)
+	loginUsrLimiter.refund(user)
 	if u.Status == "pending" {
 		writeErr(w, 403, "your account is pending approval by an administrator")
 		return
@@ -148,8 +167,8 @@ func (s *Server) handleRegister(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 403, "registration is disabled")
 		return
 	}
-	if !registerLimiter.allow(clientIP(r)) {
-		writeErr(w, 429, "too many sign-ups from this address, try later")
+	if ok, wait := registerLimiter.take(clientIP(r)); !ok {
+		writeRateLimited(w, wait)
 		return
 	}
 	var in struct {

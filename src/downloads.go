@@ -292,24 +292,23 @@ func (s *Server) runDownload(ctx context.Context, id int64) {
 	}
 
 	storage := d.StoragePath
-	if storage == "" {
-		storage = randToken(16)
-	}
-	d.StoragePath, d.Filename, d.MimeType = storage, filename, mimeType
-	dst := filepath.Join(s.store.StorageDir(), storage)
-
 	var f *os.File
 	var written int64
 	if resume && resp.StatusCode == http.StatusPartialContent {
-		f, err = os.OpenFile(dst, os.O_APPEND|os.O_WRONLY, 0o644)
+		var dst string
+		if dst, err = s.store.BlobPath(storage); err == nil {
+			f, err = os.OpenFile(dst, os.O_APPEND|os.O_WRONLY, 0o644)
+		}
 		written = d.Done
 	} else {
-		f, err = os.Create(dst)
+		s.store.RemoveBlob(storage) // starting over: drop any old partial
+		storage, f, err = s.store.CreateBlob(total)
 	}
 	if err != nil {
 		fail(err)
 		return
 	}
+	d.StoragePath, d.Filename, d.MimeType = storage, filename, mimeType
 	// persist metadata so a pause keeps everything needed to resume
 	s.store.db.Exec(`UPDATE downloads SET filename=$1, mime_type=$2, total_bytes=$3, storage_path=$4, downloaded_bytes=$5, updated_at=now() WHERE id=$6`,
 		filename, mimeType, total, storage, written, id)
@@ -341,7 +340,9 @@ func (s *Server) runDownload(ctx context.Context, id int64) {
 			break
 		}
 	}
-	f.Close()
+	if cerr := f.Close(); copyErr == nil {
+		copyErr = cerr
+	}
 	if copyErr != nil {
 		if cur, cerr := s.store.GetDownload(id); cerr == nil {
 			switch cur.Status {
@@ -350,11 +351,11 @@ func (s *Server) runDownload(ctx context.Context, id int64) {
 				s.store.db.Exec(`UPDATE downloads SET status='paused', downloaded_bytes=$1, updated_at=now() WHERE id=$2`, written, id)
 				return
 			case "cancelled":
-				os.Remove(dst)
+				s.store.RemoveBlob(storage)
 				return
 			}
 		}
-		os.Remove(dst)
+		s.store.RemoveBlob(storage)
 		fail(copyErr)
 		return
 	}
@@ -363,7 +364,6 @@ func (s *Server) runDownload(ctx context.Context, id int64) {
 
 // finalizeDownload turns a completed blob into a file record.
 func (s *Server) finalizeDownload(id int64, d *Download, written int64) {
-	dst := filepath.Join(s.store.StorageDir(), d.StoragePath)
 	filename := d.Filename
 	if filename == "" {
 		filename = "download-" + randToken(4)
@@ -372,7 +372,7 @@ func (s *Server) finalizeDownload(id int64, d *Download, written int64) {
 	name := s.store.uniqueChildName(d.OwnerID, d.ParentID, filename, false)
 	nf, err := s.store.CreateFile(d.OwnerID, d.ParentID, name, mimeType, written, d.StoragePath)
 	if err != nil {
-		os.Remove(dst)
+		s.store.RemoveBlob(d.StoragePath)
 		s.store.MarkDownloadFailed(id, err.Error())
 		return
 	}
@@ -504,9 +504,7 @@ func (s *Server) handleDeleteDownload(w http.ResponseWriter, r *http.Request) {
 		dlMu.Unlock()
 		s.store.MarkDownloadCancelled(id)
 		// discard any partial blob (paused downloads keep one on disk)
-		if d.StoragePath != "" {
-			os.Remove(filepath.Join(s.store.StorageDir(), d.StoragePath))
-		}
+		s.store.RemoveBlob(d.StoragePath)
 	} else {
 		s.store.DeleteDownload(id)
 	}

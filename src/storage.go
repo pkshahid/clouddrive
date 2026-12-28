@@ -3,10 +3,12 @@ package main
 import (
 	"bufio"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"syscall"
 )
@@ -39,7 +41,7 @@ func unescapeMountPath(s string) string {
 	return r.Replace(s)
 }
 
-func listDisks(storageDir string) []DiskInfo {
+func listDisks(storageDirs []string) []DiskInfo {
 	f, err := os.Open("/proc/mounts")
 	if err != nil {
 		return nil
@@ -81,17 +83,19 @@ func listDisks(storageDir string) []DiskInfo {
 		}
 		out = append(out, d)
 	}
-	// mark the mount containing the current storage dir (longest path prefix)
-	best := -1
-	for i, d := range out {
-		if storageDir == d.Path || strings.HasPrefix(storageDir, d.Path+"/") {
-			if best < 0 || len(d.Path) > len(out[best].Path) {
-				best = i
+	// mark the mounts containing storage locations (longest path prefix)
+	for _, dir := range storageDirs {
+		best := -1
+		for i, d := range out {
+			if dir == d.Path || strings.HasPrefix(dir, strings.TrimSuffix(d.Path, "/")+"/") {
+				if best < 0 || len(d.Path) > len(out[best].Path) {
+					best = i
+				}
 			}
 		}
-	}
-	if best >= 0 {
-		out[best].InUse = true
+		if best >= 0 {
+			out[best].InUse = true
+		}
 	}
 	sort.Slice(out, func(i, j int) bool {
 		if out[i].InUse != out[j].InUse {
@@ -151,8 +155,8 @@ func srcIsExternal(src string) bool {
 // realDisks filters listDisks down to one entry per physical device/volume:
 // real disk or network sources only, deduplicated so bind-mount repeats of
 // the same device collapse to a single (writable, shortest) path.
-func realDisks(storageDir string) []DiskInfo {
-	all := listDisks(storageDir)
+func realDisks(storageDirs []string) []DiskInfo {
+	all := listDisks(storageDirs)
 	bySource := map[string]int{}
 	var out []DiskInfo
 	for _, d := range all {
@@ -163,6 +167,8 @@ func realDisks(storageDir string) []DiskInfo {
 		if i, ok := bySource[d.Source]; ok {
 			// keep the better representative: writable first, then shortest
 			cur := out[i]
+			d.InUse = d.InUse || cur.InUse
+			out[i].InUse = d.InUse
 			if cur.ReadOnly && !d.ReadOnly || cur.ReadOnly == d.ReadOnly && len(d.Path) < len(cur.Path) {
 				out[i] = d
 			}
@@ -178,52 +184,152 @@ func realDisks(storageDir string) []DiskInfo {
 
 // GET /api/admin/storage
 func (s *Server) handleStorageInfo(w http.ResponseWriter, r *http.Request) {
-	dir := s.store.StorageDir()
-	var st syscall.Statfs_t
-	var total, free int64
-	if err := syscall.Statfs(dir, &st); err == nil {
-		total = int64(st.Blocks) * st.Bsize
-		free = int64(st.Bavail) * st.Bsize
+	locs, err := s.store.StorageLocations()
+	if err == nil {
+		err = s.store.storageUsage(locs)
 	}
-	var fileCount int
-	var used int64
-	s.store.db.QueryRow(`SELECT COUNT(*), COALESCE(SUM(size),0) FROM files WHERE is_folder=false`).
-		Scan(&fileCount, &used)
+	if err != nil {
+		writeErr(w, 500, "failed")
+		return
+	}
+	missing, missingCount, err := s.store.MissingFiles(100)
+	if err != nil {
+		writeErr(w, 500, "failed")
+		return
+	}
+	mode := "primary"
+	if s.store.StorageSpread() {
+		mode = "spread"
+	}
 	writeJSON(w, 200, map[string]any{
-		"path":         dir,
-		"default_path": s.store.DefaultStorageDir(),
-		"locked":       s.store.StorageLocked(),
-		"total":        total,
-		"free":         free,
-		"file_count":   fileCount,
-		"used_bytes":   used,
+		"locations":     locs,
+		"mode":          mode,
+		"locked":        s.store.StorageLocked(),
+		"missing":       missing,
+		"missing_count": missingCount,
+		"move":          s.store.move.status(),
+		"recovery":      s.store.recovery.status(),
 	})
 }
 
 // GET /api/admin/disks
 func (s *Server) handleListDisks(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, 200, map[string]any{"items": realDisks(s.store.StorageDir())})
+	writeJSON(w, 200, map[string]any{"items": realDisks(s.store.StorageDirs())})
 }
 
-// PUT /api/admin/storage {path, migrate}
-func (s *Server) handleSetStorage(w http.ResponseWriter, r *http.Request) {
+// PUT /api/admin/storage {mode: primary|spread}
+func (s *Server) handleSetStorageMode(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Mode string `json:"mode"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
+		writeErr(w, 400, "bad request")
+		return
+	}
+	if err := s.store.SetStorageMode(in.Mode); err != nil {
+		writeErr(w, 400, err.Error())
+		return
+	}
+	writeJSON(w, 200, map[string]bool{"ok": true})
+}
+
+// POST /api/admin/storage/locations {path, primary?}
+func (s *Server) handleAddLocation(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		Path    string `json:"path"`
-		Migrate bool   `json:"migrate"`
+		Primary bool   `json:"primary"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&in); err != nil || strings.TrimSpace(in.Path) == "" {
 		writeErr(w, 400, "bad request")
 		return
 	}
-	moved, failed, err := s.store.SetStorageDir(strings.TrimSpace(in.Path), in.Migrate)
+	l, err := s.store.AddLocation(strings.TrimSpace(in.Path))
+	if err == nil && in.Primary {
+		if l.ReadOnly {
+			err = errors.New("added, but a read-only drive can't be primary")
+		} else {
+			err = s.store.SetPrimaryLocation(l.ID)
+			l.Primary, l.AcceptsNew = true, true
+		}
+	}
 	if err != nil {
 		writeErr(w, 400, err.Error())
 		return
 	}
-	writeJSON(w, 200, map[string]any{
-		"ok":     true,
-		"path":   s.store.StorageDir(),
-		"moved":  moved,
-		"failed": failed,
-	})
+	writeJSON(w, 200, map[string]any{"location": l})
+}
+
+// PATCH /api/admin/storage/locations/{id} {primary?: true, accepts_new?}
+func (s *Server) handleUpdateLocation(w http.ResponseWriter, r *http.Request) {
+	id, _ := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	var in struct {
+		Primary    bool  `json:"primary"`
+		AcceptsNew *bool `json:"accepts_new"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
+		writeErr(w, 400, "bad request")
+		return
+	}
+	if s.store.StorageLocked() {
+		writeErr(w, 400, "storage is pinned by the STORAGE_DIR env variable")
+		return
+	}
+	l, err := s.store.storageLocation(id)
+	if err != nil {
+		writeErr(w, 404, err.Error())
+		return
+	}
+	if in.Primary {
+		if !l.Online || l.ReadOnly {
+			writeErr(w, 400, "that drive isn't connected or is read-only")
+			return
+		}
+		err = s.store.SetPrimaryLocation(id)
+	} else if in.AcceptsNew != nil {
+		if l.Primary && !*in.AcceptsNew {
+			writeErr(w, 400, "make another location primary first")
+			return
+		}
+		_, err = s.store.db.Exec(`UPDATE storage_locations SET accepts_new=$1 WHERE id=$2`, *in.AcceptsNew, id)
+	}
+	if err != nil {
+		writeErr(w, 500, "failed")
+		return
+	}
+	writeJSON(w, 200, map[string]bool{"ok": true})
+}
+
+// DELETE /api/admin/storage/locations/{id} — only when no files are left on it
+func (s *Server) handleRemoveLocation(w http.ResponseWriter, r *http.Request) {
+	id, _ := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err := s.store.RemoveLocation(id); err != nil {
+		writeErr(w, 400, err.Error())
+		return
+	}
+	writeJSON(w, 200, map[string]bool{"ok": true})
+}
+
+// POST /api/admin/storage/locations/{id}/move {to?, remove?} — background job,
+// progress in GET /api/admin/storage
+func (s *Server) handleMoveLocation(w http.ResponseWriter, r *http.Request) {
+	id, _ := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	var in struct {
+		To     int64 `json:"to"`
+		Remove bool  `json:"remove"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
+		writeErr(w, 400, "bad request")
+		return
+	}
+	if err := s.store.StartMove(id, in.To, in.Remove); err != nil {
+		writeErr(w, 400, err.Error())
+		return
+	}
+	writeJSON(w, 200, map[string]any{"move": s.store.move.status()})
+}
+
+// POST /api/admin/storage/move/cancel
+func (s *Server) handleCancelMove(w http.ResponseWriter, r *http.Request) {
+	s.store.move.stop()
+	writeJSON(w, 200, map[string]bool{"ok": true})
 }

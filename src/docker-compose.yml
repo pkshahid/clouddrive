@@ -9,8 +9,11 @@ services:
     environment:
       ADMIN_USER: ${ADMIN_USER:-admin}
       ADMIN_PASS: ${ADMIN_PASS:-admin123}
+      # Proxies whose X-Forwarded-For is trusted for rate limiting (CIDRs/IPs, or
+      # "none"). Empty = loopback + private networks.
+      TRUSTED_PROXIES: ${TRUSTED_PROXIES:-}
       # POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-}   # internal DB password; defaults to a random one persisted in /data/.dbpass
-      # STORAGE_DIR: /data/app/storage              # pin the blob storage path (disables the admin UI switcher)
+      # STORAGE_DIR: /data/app/storage              # pin where new files go (disables managing drives in the admin UI)
     volumes:
       - clouddrive-data:/data                       # file blobs, .dbpass, postgres.log
       - clouddrive-pg:/var/lib/postgresql/data      # postgres cluster

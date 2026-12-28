@@ -56,9 +56,17 @@ func (s *Server) handleUpdateUser(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if err := s.store.UpdateUser(id, in.Role, in.Password, in.DisplayName); err != nil {
+	if err := s.store.UpdateUser(id, in.Role, in.DisplayName); err != nil {
 		writeErr(w, 400, err.Error())
 		return
+	}
+	if in.Password != "" {
+		// signs the user out everywhere (an admin resetting their own
+		// password keeps the current session)
+		if err := s.store.SetPassword(id, in.Password, sessionToken(r)); err != nil {
+			writeErr(w, 400, err.Error())
+			return
+		}
 	}
 	u, err := s.store.GetUser(id)
 	if err != nil {

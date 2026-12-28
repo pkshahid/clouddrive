@@ -2,14 +2,16 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
-	"io"
+	"log"
 	"mime"
 	"net/http"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -212,44 +214,43 @@ func (s *Server) handleUpload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var saved []FileItem
+	var saveErr error
 	for _, fh := range files {
 		src, err := fh.Open()
 		if err != nil {
 			continue
 		}
 		name := filepath.Base(fh.Filename)
-		if overwrite {
-			// the pre-scan gated this request; delete the conflicting sibling
-			if ex, err := s.store.FindChild(ownerID, parentID, name); err == nil && ex != nil {
-				s.store.DeleteFile(ex.ID)
-			}
-		}
 		mimeType := fh.Header.Get("Content-Type")
 		if mimeType == "" || mimeType == "application/octet-stream" {
 			if mt := mime.TypeByExtension(filepath.Ext(name)); mt != "" {
 				mimeType = mt
 			}
 		}
-		storageName := randToken(16)
-		dstPath := filepath.Join(s.store.StorageDir(), storageName)
-		dst, err := os.Create(dstPath)
-		if err != nil {
-			src.Close()
-			continue
-		}
-		size, err := io.Copy(dst, src)
-		dst.Close()
+		storageName, size, err := s.store.WriteBlob(src, fh.Size)
 		src.Close()
 		if err != nil {
-			os.Remove(dstPath)
+			saveErr = err
 			continue
+		}
+		if overwrite {
+			// the pre-scan gated this request; the new content is safely
+			// stored, so the conflicting sibling can go
+			if ex, err := s.store.FindChild(ownerID, parentID, name); err == nil && ex != nil {
+				s.store.DeleteFile(ex.ID)
+			}
 		}
 		f, err := s.store.CreateFile(ownerID, parentID, name, mimeType, size, storageName)
 		if err != nil {
-			os.Remove(dstPath)
+			s.store.RemoveBlob(storageName)
+			saveErr = err
 			continue
 		}
 		saved = append(saved, *f)
+	}
+	if len(saved) == 0 && saveErr != nil {
+		writeBlobErr(w, saveErr)
+		return
 	}
 	writeJSON(w, 200, map[string]any{"items": saved})
 }
@@ -309,10 +310,9 @@ func (s *Server) handleStream(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) serveFileContent(w http.ResponseWriter, r *http.Request, f *FileItem, inline bool) {
-	path := filepath.Join(s.store.StorageDir(), f.storagePath)
-	file, err := os.Open(path)
+	file, err := s.store.OpenBlob(f.storagePath)
 	if err != nil {
-		writeErr(w, 404, "file data missing")
+		writeBlobErr(w, err)
 		return
 	}
 	defer file.Close()
@@ -358,6 +358,21 @@ func writeConflict(w http.ResponseWriter, ex *FileItem) {
 		"name":      ex.Name,
 		"is_folder": ex.IsFolder,
 	})
+}
+
+// writeBlobErr answers a failed blob read or write.
+func writeBlobErr(w http.ResponseWriter, err error) {
+	switch {
+	case errors.Is(err, os.ErrNotExist):
+		writeErr(w, 404, "file data missing")
+	case errors.Is(err, errStorageOffline), errors.Is(err, errNoStorage):
+		writeErr(w, 503, err.Error())
+	case errors.Is(err, errStorageFull), errors.Is(err, syscall.ENOSPC):
+		writeErr(w, 507, errStorageFull.Error())
+	default:
+		log.Printf("storage: %v", err)
+		writeErr(w, 500, "storage error")
+	}
 }
 
 func fileModTime(f *os.File) (t time.Time) {
